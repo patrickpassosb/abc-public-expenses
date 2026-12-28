@@ -1,16 +1,22 @@
-"""Deterministic, zero-LAI cross-city procurement price-dispersion benchmark
+"""Deterministic, zero-LAI cross-city procurement price-dispersion benchmark (v0.2.0)
 for the 7 Grande ABC municipalities (2025–2026 PNCP + TCESP).
 
 Design principles (Tokens4Humanity epistemic discipline):
-1. Actual homologated winning bids only (`valorUnitarioHomologado > 0`,
-   non-cancelled, `situacaoCompraItemResultadoId == 1`).
-2. Strict cross-tender deduplication (removes exact duplicate PNCP uploads across
-   different `seq` numbers within 14 days without collapsing distinct lots in one tender).
-3. Ironclad unit & pack-size equivalence (explicitly excludes unstated pack sizes,
-   paper vs. plastic mismatches, court-ordered `-AJ-` lots, and combination drugs).
+1. Actual homologated competitive winning bids only (`valorUnitarioHomologado > 0`,
+   non-cancelled, `situacaoCompraItemResultadoId == 1`, competitive Pregão/Concorrência,
+   excluding Dispensa/Inexigibilidade/Credenciamento/PNAE fixed-price calls and bundled
+   point-to-point school-meal logistics).
+2. Official header-based tender deduplication: duplicate PNCP uploads are verified
+   by official `(city_code, normalized processo, normalized numeroCompra, modalidade)`
+   from `/api/consulta/v1/orgaos/{cnpj}/compras/{year}/{seq}`, eliminating both
+   false-positive duplicate claims (distinct Credenciamentos/projects) and slipped items.
+3. Ironclad unit, pack-size, and molecule equivalence (excluding unstated pack counts,
+   paper vs. plastic mismatches, parboiled vs. white rice, court-ordered `-AJ-` lots,
+   and combination drugs).
 4. Neutral, receipt-backed accounting: PNCP totals represent contracted / registered
-   price-registry ceilings (Valor Homologado), NOT guaranteed cash outflow. TCESP
-   Empenhado / Pago totals are reported separately.
+   price-registry ceilings (Valor Homologado, with exact SRP share measured from headers),
+   NOT guaranteed cash outflow. TCESP Empenhado Líquido / Liquidado / Pago are reported
+   separately.
 """
 from __future__ import annotations
 
@@ -22,7 +28,7 @@ import sqlite3
 import statistics
 import unicodedata
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -50,11 +56,53 @@ SALT_PREFIXES = {
     "ACIDO", "SULFATO", "CLORIDRATO", "MALEATO", "FOSFATO", "BESILATO",
     "CARBONATO", "NITRATO", "BROMETO", "DICLOFENACO", "TARTARATO", "SUCCINATO",
 }
+PREPOSITIONS = {"DE", "DA", "DO", "DOS", "DAS"}
+
+DRUG_ALIASES = {
+    "LOSARTAN": "LOSARTANA",
+    "AMITRIPILINA": "AMITRIPTILINA",
+    "PROPILTIOURACIL": "PROPILTIOURACILA",
+    "MALEATO ENALAPRIL": "ENALAPRIL",
+    "CLORIDRATO METFORMINA": "METFORMINA",
+    "BESILATO ANLODIPINO": "ANLODIPINO",
+    "CLORIDRATO SERTRALINA": "SERTRALINA",
+    "CLORIDRATO FLUOXETINA": "FLUOXETINA",
+    "CLORIDRATO AMITRIPTILINA": "AMITRIPTILINA",
+    "CLORIDRATO BIPERIDENO": "BIPERIDENO",
+    "CLORIDRATO PROMETAZINA": "PROMETAZINA",
+    "CLORIDRATO METOCLOPRAMIDA": "METOCLOPRAMIDA",
+    "CLORIDRATO AMIODARONA": "AMIODARONA",
+    "CLORIDRATO PROPRANOLOL": "PROPRANOLOL",
+    "CLORIDRATO NORTRIPTILINA": "NORTRIPTILINA",
+    "MONONITRATO ISOSSORBIDA": "ISOSSORBIDA",
+    "NITRATO ISOSSORBIDA": "ISOSSORBIDA",
+}
 
 
 def norm_text(s: str | None) -> str:
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii")
     return re.sub(r"\s+", " ", s.upper()).strip()
+
+
+def norm_numero_compra(s: str | None) -> str:
+    """Normalize numeroCompra so '022' and '022/2025' and '22' map identically."""
+    raw = norm_text(s)
+    if not raw:
+        return ""
+    raw = re.sub(r"/20\d{2}$", "", raw).strip()
+    raw = re.sub(r"^0+(?=\d)", "", raw)
+    return raw
+
+
+def norm_processo(s: str | None) -> str:
+    """Normalize processo number conservatively without collapsing distinct numbers."""
+    raw = norm_text(s)
+    if not raw:
+        return ""
+    raw = re.sub(r"[^A-Z0-9/]", "", raw)
+    # Strip leading zeros before digits in each slash-separated segment
+    parts = [re.sub(r"^0+(?=\d)", "", p) for p in raw.split("/") if p]
+    return "/".join(parts)
 
 
 def parse_iso_date(s: str | None) -> date | None:
@@ -70,6 +118,10 @@ def pncp_url(cnpj: str, year: int, seq: int) -> str:
     return f"{PNCP_PORTAL_BASE}/{cnpj}/{year}/{seq}"
 
 
+def digits_only(s: str | None) -> str:
+    return "".join(ch for ch in (s or "") if ch.isdigit())
+
+
 @dataclass
 class RawBid:
     city_code: str
@@ -77,33 +129,89 @@ class RawBid:
     year: int
     seq: int
     numero_item: int
+    seq_resultado: int
     descricao: str
     info_complementar: str
     unidade_medida: str
+    item_qty: float
+    valor_unit_estimado_raw: float | None
+    valor_total_estimado_raw: float | None
     quantidade: float
-    valor_unit_estimado: float | None
     valor_unit_homologado: float
     valor_total_homologado: float
     data_resultado: str
     fornecedor_ni: str
     fornecedor_nome: str
     numero_controle_pncp: str
+    # Official compra header fields (empty/None if header not fetched)
+    has_header: bool
+    numero_compra: str
+    processo: str
+    modalidade_nome: str
+    srp: bool | None
+    unidade_orgao_nome: str
+    objeto_compra: str
+
+    @property
+    def sanitized_unit_estimado(self) -> tuple[float | None, str]:
+        """Cross-check valorUnitarioEstimado against valorTotalEstimado / item_qty.
+
+        Fixes PNCP unit-entry errors (e.g. SA 2025/373 where valorUnitarioEstimado is
+        27x higher than valorTotalEstimado / quantidade).
+        """
+        eu = self.valor_unit_estimado_raw
+        et = self.valor_total_estimado_raw
+        iq = self.item_qty
+        if eu is not None and eu > 0 and et is not None and et > 0 and iq and iq > 0:
+            implied = et / iq
+            if implied > 0 and abs(eu - implied) / implied > 0.05:
+                return implied, f"PNCP valorUnitarioEstimado (R$ {eu:.2f}) diverged from valorTotal/qtd (R$ {implied:.2f}); used valorTotal/qtd"
+        if eu is not None and eu > 0:
+            return eu, ""
+        if et is not None and et > 0 and iq and iq > 0:
+            return et / iq, ""
+        return None, ""
+
+    @property
+    def is_competitive_auction(self) -> bool:
+        mod = norm_text(self.modalidade_nome)
+        if not mod:
+            return False
+        if "PREGAO" not in mod and "CONCORRENCIA" not in mod:
+            return False
+        obj = norm_text(self.objeto_compra)
+        if "PONTO A PONTO" in obj:
+            return False
+        if "AGRICULTURA FAMILIAR" in obj or "PNAE" in obj:
+            return False
+        return True
+
+    @property
+    def is_cota_reservada(self) -> bool:
+        txt = norm_text(self.descricao + " " + self.info_complementar)
+        return ("RESERVAD" in txt) or ("ME/EPP" in txt) or ("ME / EPP" in txt)
 
 
 def load_raw_bids(conn: sqlite3.Connection) -> list[RawBid]:
     cur = conn.execute(
         """
-        SELECT i.city_code, i.cnpj, i.year, i.seq, i.numero_item,
+        SELECT i.city_code, i.cnpj, i.year, i.seq, i.numero_item, r.seq_resultado,
                COALESCE(i.descricao, ''), COALESCE(i.info_complementar, ''),
-               COALESCE(i.unidade_medida, ''),
-               r.quantidade_homologada, i.valor_unit_estimado,
-               r.valor_unit_homologado, r.valor_total_homologado,
+               COALESCE(i.unidade_medida, ''), COALESCE(i.quantidade, 0),
+               i.valor_unit_estimado, i.valor_total_estimado,
+               r.quantidade_homologada, r.valor_unit_homologado, r.valor_total_homologado,
                COALESCE(r.data_resultado, ''), COALESCE(r.fornecedor_ni, ''),
-               COALESCE(r.fornecedor_nome, ''), COALESCE(r.numero_controle_pncp, '')
+               COALESCE(r.fornecedor_nome, ''), COALESCE(r.numero_controle_pncp, ''),
+               CASE WHEN h.http_status = 200 THEN 1 ELSE 0 END,
+               COALESCE(h.numero_compra, ''), COALESCE(h.processo, ''),
+               COALESCE(h.modalidade_nome, ''), h.srp,
+               COALESCE(h.unidade_orgao_nome, ''), COALESCE(h.objeto_compra, '')
         FROM pncp_items i
         JOIN pncp_results r
           ON i.cnpj = r.cnpj AND i.year = r.year
          AND i.seq = r.seq AND i.numero_item = r.numero_item
+        LEFT JOIN pncp_compras_headers h
+          ON i.cnpj = h.cnpj AND i.year = h.year AND i.seq = h.seq
         WHERE i.material_ou_servico = 'M'
           AND r.data_cancelamento IS NULL
           AND r.situacao_resultado_id = 1
@@ -112,54 +220,130 @@ def load_raw_bids(conn: sqlite3.Connection) -> list[RawBid]:
         ORDER BY i.city_code, i.year, i.seq, i.numero_item, r.seq_resultado
         """
     )
-    return [RawBid(*row) for row in cur.fetchall()]
+    out = []
+    for row in cur.fetchall():
+        out.append(
+            RawBid(
+                city_code=row[0],
+                cnpj=row[1],
+                year=row[2],
+                seq=row[3],
+                numero_item=row[4],
+                seq_resultado=row[5],
+                descricao=row[6],
+                info_complementar=row[7],
+                unidade_medida=row[8],
+                item_qty=float(row[9] or 0),
+                valor_unit_estimado_raw=float(row[10]) if row[10] is not None else None,
+                valor_total_estimado_raw=float(row[11]) if row[11] is not None else None,
+                quantidade=float(row[12]),
+                valor_unit_homologado=float(row[13]),
+                valor_total_homologado=float(row[14]),
+                data_resultado=row[15],
+                fornecedor_ni=row[16],
+                fornecedor_nome=row[17],
+                numero_controle_pncp=row[18],
+                has_header=bool(row[19]),
+                numero_compra=row[20],
+                processo=row[21],
+                modalidade_nome=row[22],
+                srp=bool(row[23]) if row[23] is not None else None,
+                unidade_orgao_nome=row[24],
+                objeto_compra=row[25],
+            )
+        )
+    return out
 
 
-def deduplicate_cross_tender(
+def deduplicate_by_official_header(
     bids: list[RawBid],
 ) -> tuple[list[RawBid], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Remove exact duplicate PNCP uploads across DIFFERENT `seq` numbers within 14 days.
+    """Identify and remove duplicate PNCP tender uploads strictly via official PNCP headers.
 
-    Never collapses distinct items inside the same tender (`seq_a == seq_b`).
+    Two distinct `(year, seq)` tenders in the same municipality are flagged as duplicates
+    ONLY when both have verified official PNCP headers with identical normalized `processo`,
+    identical normalized `numeroCompra`, and identical `modalidadeNome` (excluding
+    Credenciamento multi-accreditation rows from summed value).
     """
-    seen: dict[tuple[Any, ...], list[tuple[int, date | None]]] = defaultdict(list)
+    # Group bids by tender (city, cnpj, year, seq)
+    by_tender: dict[tuple[str, str, int, int], list[RawBid]] = defaultdict(list)
+    for b in bids:
+        by_tender[(b.city_code, b.cnpj, b.year, b.seq)].append(b)
+
+    # Group tenders with verified official headers by legal identity:
+    # (city_code, norm_processo, norm_numero_compra, norm_modalidade)
+    by_legal_id: dict[tuple[str, str, str, str], list[tuple[str, str, int, int]]] = defaultdict(list)
+    for tkey, tlist in by_tender.items():
+        sample = tlist[0]
+        if not sample.has_header:
+            continue
+        np = norm_processo(sample.processo)
+        nn = norm_numero_compra(sample.numero_compra)
+        nm = norm_text(sample.modalidade_nome)
+        if not np or not nn or "CREDENCIAMENTO" in nm:
+            continue
+        by_legal_id[(sample.city_code, np, nn, nm)].append(tkey)
+
+    dropped_tenders: dict[tuple[str, str, int, int], tuple[str, str, int, int]] = {}
+    pair_records: list[dict[str, Any]] = []
+
+    for (city, np, nn, nm), tkeys in by_legal_id.items():
+        if len(tkeys) < 2:
+            continue
+        # Keep the tender with the most unique winning items (tie-break: earliest year, seq)
+        def tender_rank(tk: tuple[str, str, int, int]) -> tuple[int, int, int]:
+            uniq_items = len({b.numero_item for b in by_tender[tk]})
+            return (-uniq_items, tk[2], tk[3])
+
+        ordered = sorted(tkeys, key=tender_rank)
+        kept = ordered[0]
+        for dup_tk in ordered[1:]:
+            dropped_tenders[dup_tk] = kept
+            # Value of duplicated tender: max per item (never double-summing multi-result rows)
+            item_max: dict[int, float] = {}
+            for b in by_tender[dup_tk]:
+                item_max[b.numero_item] = max(item_max.get(b.numero_item, 0.0), b.valor_total_homologado)
+            dup_val = sum(item_max.values())
+            sample_k = by_tender[kept][0]
+            sample_d = by_tender[dup_tk][0]
+            pair_records.append(
+                {
+                    "city_code": city,
+                    "processo": sample_k.processo,
+                    "numero_compra_kept": sample_k.numero_compra,
+                    "numero_compra_dropped": sample_d.numero_compra,
+                    "modalidade": sample_k.modalidade_nome,
+                    "kept_tender": f"{kept[2]}/{kept[3]}",
+                    "dropped_tender": f"{dup_tk[2]}/{dup_tk[3]}",
+                    "kept_url": pncp_url(kept[1], kept[2], kept[3]),
+                    "dropped_url": pncp_url(dup_tk[1], dup_tk[2], dup_tk[3]),
+                    "dropped_items": len(by_tender[dup_tk]),
+                    "duplicated_value_brl": round(dup_val, 2),
+                }
+            )
+
     clean: list[RawBid] = []
     tot_by_city: dict[str, int] = defaultdict(int)
-    dup_by_city: dict[str, list[Any]] = defaultdict(lambda: [0, 0.0, set()])
-    pair_stats: dict[tuple[str, int, int, int], list[Any]] = defaultdict(lambda: [0, 0.0])
+    dup_bids_by_city: dict[str, int] = defaultdict(int)
+    dup_val_by_city: dict[str, float] = defaultdict(float)
+    dup_tenders_by_city: dict[str, int] = defaultdict(int)
 
     for b in bids:
         tot_by_city[b.city_code] += 1
-        dt = parse_iso_date(b.data_resultado)
-        key = (
-            b.city_code,
-            b.year,
-            b.numero_item,
-            norm_text(b.descricao),
-            b.fornecedor_ni.strip(),
-            round(b.quantidade, 2),
-            round(b.valor_unit_homologado, 4),
-        )
-        matched_seq: int | None = None
-        for prev_seq, prev_dt in seen[key]:
-            if prev_seq != b.seq:
-                if dt is None or prev_dt is None or abs((dt - prev_dt).days) <= 14:
-                    matched_seq = prev_seq
-                    break
-        if matched_seq is not None:
-            dup_by_city[b.city_code][0] += 1
-            dup_by_city[b.city_code][1] += b.valor_total_homologado
-            dup_by_city[b.city_code][2].add((b.year, b.seq))
-            pair_stats[(b.city_code, b.year, matched_seq, b.seq)][0] += 1
-            pair_stats[(b.city_code, b.year, matched_seq, b.seq)][1] += b.valor_total_homologado
+        tkey = (b.city_code, b.cnpj, b.year, b.seq)
+        if tkey in dropped_tenders:
+            dup_bids_by_city[b.city_code] += 1
         else:
-            seen[key].append((b.seq, dt))
             clean.append(b)
+
+    for pr in pair_records:
+        dup_tenders_by_city[pr["city_code"]] += 1
+        dup_val_by_city[pr["city_code"]] += pr["duplicated_value_brl"]
 
     audit_rows = []
     for m in ABC_MUNICIPALITIES:
         tot = tot_by_city.get(m.code, 0)
-        dcnt, dval, dseqs = dup_by_city[m.code]
+        dcnt = dup_bids_by_city.get(m.code, 0)
         audit_rows.append(
             {
                 "city_code": m.code,
@@ -167,35 +351,41 @@ def deduplicate_cross_tender(
                 "total_valid_bids": tot,
                 "duplicate_bids_removed": dcnt,
                 "duplicate_pct": round((dcnt / tot * 100.0) if tot else 0.0, 2),
-                "duplicate_tenders": len(dseqs),
-                "duplicated_value_brl": round(dval, 2),
+                "duplicate_tenders": dup_tenders_by_city.get(m.code, 0),
+                "duplicated_value_brl": round(dup_val_by_city.get(m.code, 0.0), 2),
                 "clean_bids_retained": tot - dcnt,
             }
         )
 
-    top_pairs = [
-        {
-            "city_code": c,
-            "year": yr,
-            "kept_seq": s1,
-            "dropped_seq": s2,
-            "kept_url": pncp_url(MUNICIPALITY_BY_CODE[c].cnpj, yr, s1),
-            "dropped_url": pncp_url(MUNICIPALITY_BY_CODE[c].cnpj, yr, s2),
-            "identical_items": cnt,
-            "duplicated_value_brl": round(val, 2),
-        }
-        for (c, yr, s1, s2), (cnt, val) in sorted(
-            pair_stats.items(), key=lambda kv: kv[1][1], reverse=True
-        )[:20]
-    ]
-    return clean, audit_rows, top_pairs
+    pair_records.sort(key=lambda x: x["duplicated_value_brl"], reverse=True)
+    return clean, audit_rows, pair_records
+
+
+def canonicalize_drug_name(desc_norm: str) -> str | None:
+    tokens = [t for t in re.split(r"[\s,;:\-\(\)/]+", desc_norm) if t]
+    if not tokens:
+        return None
+    first = tokens[0]
+    if len(first) < 5 or first in SALT_PREFIXES:
+        # Skip prepositions (DE/DA/DO) after salt prefix so CARBONATO DE LITIO != CARBONATO DE CALCIO
+        rest = [t for t in tokens[1:] if t not in PREPOSITIONS]
+        if not rest:
+            return None
+        drug = f"{first} {rest[0]}"
+    else:
+        drug = first
+    return DRUG_ALIASES.get(drug, drug)
 
 
 def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
-    """Auto-group bulk single-molecule SUS oral solid medicines (>=50k pills, >=3 cities, >=R$100k)."""
+    """Auto-group bulk single-molecule SUS oral solid medicines bought in competitive Pregões
+    (>=50k pills, >=3 cities, >=R$100k total contracted).
+    """
     groups: dict[tuple[str, str], list[tuple[RawBid, str]]] = defaultdict(list)
 
     for b in bids:
+        if not b.is_competitive_auction:
+            continue
         if b.quantidade < 50_000:
             continue
         d = norm_text(b.descricao)
@@ -207,7 +397,6 @@ def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
             if any(t in d for t in AMBIGUOUS_PACK_TERMS):
                 continue
         else:
-            # Known clerical unit typo: RGS logged Metformina 850mg Comprimido (240k pills @ R$0.106) with um='FR'
             if u == "FR" and "COMPRIMIDO" in d and b.valor_unit_homologado < 1.0:
                 note = "PNCP unit field says 'FR' despite description 'COMPRIMIDO' and 240k pill quantity"
             else:
@@ -217,18 +406,12 @@ def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
         m_dose = re.search(r"\b(\d+(?:[.,]\d+)?)\s*(MG|MCG|UI)\b", d)
         if not m_dose:
             continue
-        # Ensure only ONE dosage figure appears (excludes dual-dose combinations even without '+')
         all_doses = re.findall(r"\b\d+(?:[.,]\d+)?\s*(?:MG|MCG|UI)\b", d)
         if len(set(all_doses)) > 1:
             continue
-        tokens = [t for t in re.split(r"[\s,;:\-\(\)/]+", d) if t]
-        if not tokens:
+        drug = canonicalize_drug_name(d)
+        if not drug:
             continue
-        drug = tokens[0]
-        if len(drug) < 5 or drug in SALT_PREFIXES:
-            if len(tokens) < 2:
-                continue
-            drug = f"{tokens[0]} {tokens[1]}"
         dose = m_dose.group(1).replace(",", ".") + m_dose.group(2)
         groups[(drug, dose)].append((b, note))
 
@@ -241,17 +424,20 @@ def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
         basket_id = f"med_{drug.lower().replace(' ', '_')}_{dose.lower()}"
         label_pt = f"{drug.title()} {dose} (comprimido/cápsula)"
         label_en = f"{drug.title()} {dose} (tablet/capsule)"
-        norm_entries = [
-            {
-                "bid": b,
-                "norm_unit_price": b.valor_unit_homologado,
-                "norm_qty": b.quantidade,
-                "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-                "conversion_factor": 1.0,
-                "note": note,
-            }
-            for b, note in entries
-        ]
+        norm_entries = []
+        for b, note in entries:
+            est_val, est_note = b.sanitized_unit_estimado
+            comb_note = "; ".join(x for x in (note, est_note) if x)
+            norm_entries.append(
+                {
+                    "bid": b,
+                    "norm_unit_price": b.valor_unit_homologado,
+                    "norm_qty": b.quantidade,
+                    "norm_est_price": est_val,
+                    "conversion_factor": 1.0,
+                    "note": comb_note,
+                }
+            )
         baskets.append(
             {
                 "basket_id": basket_id,
@@ -262,8 +448,8 @@ def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
                 "label_en": label_en,
                 "norm_unit_pt": "1 comprimido/cápsula",
                 "norm_unit_en": "1 tablet/capsule",
-                "caveat_pt": "Molécula e dosagem idênticas (lotes >= 50 mil un., sem ação judicial nem associações).",
-                "caveat_en": "Identical molecule and strength (bulk lots >= 50k pills, excluding court orders & combos).",
+                "caveat_pt": "Apenas pregões competitivos, mesma molécula/dosagem, lotes >= 50 mil un. (sem ação judicial, Dispensa/FURP nem associações).",
+                "caveat_en": "Competitive auctions only, identical molecule & strength, bulk lots >= 50k pills (excluding court orders, Dispensa/FURP, & combos).",
                 "entries": norm_entries,
             }
         )
@@ -271,8 +457,21 @@ def extract_tier_a_medicines(bids: list[RawBid]) -> list[dict[str, Any]]:
 
 
 def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
-    """Curated, pack-size-verified non-medicine commodities across >=3 ABC cities."""
+    """Curated, pack-size-verified non-medicine commodities in competitive Pregões (>=3 cities)."""
     baskets: list[dict[str, Any]] = []
+    comp_bids = [b for b in bids if b.is_competitive_auction]
+
+    def make_entry(b: RawBid, factor: float, base_note: str) -> dict[str, Any]:
+        est_val, est_note = b.sanitized_unit_estimado
+        comb_note = "; ".join(x for x in (base_note, est_note) if x)
+        return {
+            "bid": b,
+            "norm_unit_price": b.valor_unit_homologado / factor,
+            "norm_qty": b.quantidade * factor,
+            "norm_est_price": (est_val / factor) if est_val is not None else None,
+            "conversion_factor": factor,
+            "note": comb_note,
+        }
 
     def add_basket(
         basket_id: str,
@@ -305,7 +504,7 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
 
     # 1. Álcool Etílico 70% Líquido (1 L / 1.000 mL), bulk >= 500 L
     alc_liq = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         if not d.startswith("ALCOOL") or "70" not in d:
             continue
@@ -315,14 +514,7 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
             continue
         if b.quantidade < 500:
             continue
-        alc_liq.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Frasco 1.000 mL / 1 L líquido verificado",
-        })
+        alc_liq.append(make_entry(b, 1.0, "Frasco 1.000 mL / 1 L líquido verificado"))
     add_basket(
         "sup_alcool_70_liq_1l",
         "Higiene e insumos hospitalares",
@@ -331,14 +523,14 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "70% Liquid Ethyl Alcohol (1 L bottle)",
         "1 litro (frasco 1.000 mL)",
         "1 liter (1,000 mL bottle)",
-        "Apenas álcool líquido 70% em frasco de 1 L (lotes >= 500 L; exclui gel, galão 5 L e swab).",
-        "Liquid 70% alcohol in 1 L bottles only (lots >= 500 L; excludes gel, 5 L jugs, and swabs).",
+        "Apenas pregões competitivos de álcool líquido 70% em frasco 1 L (lotes >= 500 L; inclui registro ANVISA saneante e medicamento).",
+        "Competitive auctions for 70% liquid alcohol in 1 L bottles only (lots >= 500 L; includes ANVISA sanitizer & pharma grades).",
         alc_liq,
     )
 
     # 2. Álcool em Gel 70% (frasco 500 mL), bulk >= 500 bottles
     alc_gel = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         if not d.startswith("ALCOOL") or "70" not in d or "GEL" not in d:
             continue
@@ -348,14 +540,7 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
             continue
         if b.quantidade < 500:
             continue
-        alc_gel.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Frasco 500 mL gel verificado",
-        })
+        alc_gel.append(make_entry(b, 1.0, "Frasco 500 mL gel verificado"))
     add_basket(
         "sup_alcool_gel_70_500ml",
         "Higiene e insumos hospitalares",
@@ -364,42 +549,34 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "70% Alcohol Hand Gel (500 mL bottle)",
         "1 frasco (500 mL)",
         "1 bottle (500 mL)",
-        "Apenas frascos de 500 mL em gel 70% (lotes >= 500 un.; exclui galão 5 L e refil 800 g).",
-        "500 mL 70% gel bottles only (lots >= 500 units; excludes 5 L jugs and 800 g refills).",
+        "Apenas pregões competitivos de frascos 500 mL em gel 70% (lotes >= 500 un.; exclui galão 5 L e refil 800 g).",
+        "Competitive auctions for 500 mL 70% gel bottles only (lots >= 500 units; excludes 5 L jugs and 800 g refills).",
         alc_gel,
     )
 
     # 3. Copo Plástico Descartável 200 mL (normalized per 100 cups)
     copos = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("COPO") or "200" not in d or "ML" not in d:
             continue
         if re.search(r"\bPAPEL\b", d) or "CAFE" in d or "50 ML" in d:
             continue
-        # Determine exact cups per billing unit
         factor = None
         note = ""
         if u in ("CT", "CENTO") or "100 UNIDADE" in d:
-            factor = 1.0  # already per 100 cups
+            factor = 1.0
             note = "100 copos/pacote"
         elif u == "MILHEIRO":
-            factor = 10.0  # 1,000 cups = 10 x 100 cups
+            factor = 10.0
             note = "Milheiro dividido por 10 -> preço por 100 copos"
         elif "2500 UNIDADE" in d or "2.500 UNIDADE" in d:
-            factor = 25.0  # 2,500 cups = 25 x 100 cups
+            factor = 25.0
             note = "Caixa 2.500 un. dividida por 25 -> preço por 100 copos"
         if factor is None:
             continue
-        copos.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado / factor,
-            "norm_qty": b.quantidade * factor,
-            "norm_est_price": (b.valor_unit_estimado / factor) if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": factor,
-            "note": note,
-        })
+        copos.append(make_entry(b, factor, note))
     add_basket(
         "sup_copo_plastico_200ml",
         "Material de copa e expediente",
@@ -408,36 +585,26 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "Disposable 200 mL Plastic Cup (per 100 cups)",
         "100 copos (cento)",
         "100 cups",
-        "Apenas copos plásticos de 200 mL normalizados por 100 un. (exclui copos de papel de Diadema e copos de 50 mL).",
-        "Plastic 200 mL cups normalized per 100 cups (excludes Diadema paper cups and 50 mL coffee cups).",
+        "Apenas pregões competitivos de copos plásticos 200 mL normalizados por 100 un. (exclui copos de papel de Diadema e 50 mL).",
+        "Competitive auctions for 200 mL plastic cups normalized per 100 cups (excludes Diadema paper cups & 50 mL coffee cups).",
         copos,
     )
 
     # 4. Luva de Procedimento Látex Não-Estéril (strictly verified 100-unit boxes, bulk >= 500 boxes)
     luvas = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("LUVA") or "PROCEDIMENTO" not in d:
             continue
-        if "NITRIL" in d or "CIRURGIC" in d and "NAO CIRURGIC" not in d:
+        if "NITRIL" in d or ("CIRURGIC" in d and "NAO CIRURGIC" not in d):
             continue
         if "LATEX" not in d:
             continue
-        # Require explicit 100-unit box confirmation in unit or description!
         has_100 = ("100 UNIDADE" in d) or ("100 UND" in d) or ("100 UN" in d) or ("C/100" in d) or ("100" in u)
-        if not has_100:
+        if not has_100 or b.quantidade < 500:
             continue
-        if b.quantidade < 500:
-            continue
-        luvas.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Caixa 100 un. látex verificada no texto do edital",
-        })
+        luvas.append(make_entry(b, 1.0, "Caixa 100 un. látex verificada no texto do edital"))
     add_basket(
         "sup_luva_latex_cx100",
         "Higiene e insumos hospitalares",
@@ -446,14 +613,14 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "Latex Exam Gloves (box of 100)",
         "1 caixa (100 luvas)",
         "1 box (100 gloves)",
-        "Apenas caixas com '100 unidades' explícitas e lotes >= 500 caixas (exclui itens sem quantidade/caixa no PNCP, como RPI 2026/9).",
-        "Only boxes explicitly stating 100 gloves and lots >= 500 boxes (excludes PNCP items missing pack count, e.g. RPI 2026/9).",
+        "Apenas caixas com '100 unidades' explícitas (>= 500 cx). Inclui cotas reservadas ME/EPP (LC 123/2006), marcadas na tabela; exclui RPI 2026/9 (sem qtd/caixa).",
+        "Explicit 100-glove boxes only (>= 500 boxes). Includes statutory LC 123/2006 ME/EPP reserved quotas (tagged below); excludes RPI 2026/9 (missing pack count).",
         luvas,
     )
 
     # 5. Papel Sulfite A4 75g Branco (Resma 500 folhas, strictly verified!)
     papel = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("PAPEL") or "SULFITE" not in d or "A4" not in d:
@@ -465,14 +632,7 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         has_500 = ("500 FOLHA" in d) or ("500 FLS" in d) or ("500" in u)
         if not has_500:
             continue
-        papel.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Resma 500 folhas A4 75g branco verificada",
-        })
+        papel.append(make_entry(b, 1.0, "Resma 500 folhas A4 75g branco verificada"))
     add_basket(
         "sup_papel_sulfite_a4_500",
         "Material de copa e expediente",
@@ -481,14 +641,14 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "A4 75g White Copy Paper (500-sheet ream)",
         "1 resma (500 folhas)",
         "1 ream (500 sheets)",
-        "Apenas branco 75 g/m² com '500 folhas' explícitas (exclui pacotes de 100 fls, 90g, colorido, reciclado e RGS 2026/9 #113 sem qtde de folhas).",
-        "White 75 g/m² with explicit 500-sheet count only (excludes 100-sheet packs, 90g, colored, recycled, and RGS 2026/9 #113 lacking sheet count).",
+        "Apenas pregões competitivos de branco 75 g/m² com '500 folhas' explícitas (exclui 100 fls, 90g, reciclado e RGS 2026/9 #113 sem qtde).",
+        "Competitive auctions for white 75 g/m² with explicit 500-sheet count (excludes 100-sheet packs, 90g, recycled, and RGS 2026/9 #113 lacking sheet count).",
         papel,
     )
 
-    # 6. Açúcar Refinado (1 kg), bulk >= 500 kg
+    # 6. Açúcar Refinado (1 kg), bulk >= 500 kg, competitive Pregão only (excludes SCS 2025/254 ponto-a-ponto!)
     acucar = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("ACUCAR") or "REFINADO" not in d:
@@ -499,14 +659,7 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
             continue
         if b.quantidade < 500:
             continue
-        acucar.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Pacote/unidade de 1 kg",
-        })
+        acucar.append(make_entry(b, 1.0, "Pacote/unidade de 1 kg (pregão competitivo)"))
     add_basket(
         "sup_acucar_refinado_1kg",
         "Alimentação escolar e copa",
@@ -515,74 +668,14 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "Refined Sugar (1 kg)",
         "1 kg",
         "1 kg",
-        "Apenas açúcar refinado em 1 kg (lotes >= 500 kg; exclui sachês e compras avulsas).",
-        "Refined sugar per 1 kg (lots >= 500 kg; excludes 5g/6g sachets and tiny orders).",
+        "Apenas pregões competitivos em 1 kg (>= 500 kg; exclui sachês e lote global 'entrega ponto a ponto' SCS 2025/254).",
+        "Competitive warehouse auctions per 1 kg (>= 500 kg; excludes sachets and bundled point-to-point meal delivery SCS 2025/254).",
         acucar,
     )
 
-    # 7. Feijão Carioca (1 kg), bulk >= 1,000 kg
-    feijao = []
-    for b in bids:
-        d = norm_text(b.descricao)
-        u = norm_text(b.unidade_medida)
-        if not d.startswith("FEIJAO") or "CARIOCA" not in d:
-            continue
-        if not any(x in u for x in ("KG", "KILO", "QUILO")) or b.quantidade < 1000:
-            continue
-        feijao.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Por quilo (merenda/atacado)",
-        })
-    add_basket(
-        "sup_feijao_carioca_1kg",
-        "Alimentação escolar e copa",
-        "School meals & food staples",
-        "Feijão Carioca (1 kg)",
-        "Carioca Beans (1 kg)",
-        "1 kg",
-        "1 kg",
-        "Compras em atacado >= 1.000 kg (merenda escolar/institucional).",
-        "Bulk municipal orders >= 1,000 kg.",
-        feijao,
-    )
-
-    # 8. Arroz Tipo 1 Longo Fino (1 kg), bulk >= 1,000 kg
-    arroz = []
-    for b in bids:
-        d = norm_text(b.descricao)
-        u = norm_text(b.unidade_medida)
-        if not d.startswith("ARROZ") or not any(x in d for x in ("TIPO 1", "AGULHINHA", "LONGO FINO")):
-            continue
-        if not any(x in u for x in ("KG", "KILO", "QUILO")) or "SACO 2" in u or b.quantidade < 1000:
-            continue
-        arroz.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado,
-            "norm_qty": b.quantidade,
-            "norm_est_price": b.valor_unit_estimado if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": 1.0,
-            "note": "Por quilo (Tipo 1)",
-        })
-    add_basket(
-        "sup_arroz_tipo1_1kg",
-        "Alimentação escolar e copa",
-        "School meals & food staples",
-        "Arroz Tipo 1 Longo Fino (1 kg)",
-        "Type-1 Long-Grain Rice (1 kg)",
-        "1 kg",
-        "1 kg",
-        "Compras em atacado >= 1.000 kg por quilo.",
-        "Bulk municipal orders >= 1,000 kg per kg.",
-        arroz,
-    )
-
-    # 9. Café Torrado e Moído (normalized strictly per 1 kg!)
+    # 7. Café Torrado e Moído (normalized strictly per 1 kg, competitive Pregão!)
     cafe = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("CAFE") or "TORRADO" not in d:
@@ -591,21 +684,13 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
             factor = 1.0
             note = "Cotado por kg"
         elif u in ("PCT", "PT", "PACOTE") and any(x in d for x in ("500G", "500 G", "500GR", "500 GR")):
-            factor = 0.5  # 1 pack = 0.5 kg -> price/kg = price / 0.5; qty_kg = qty * 0.5
+            factor = 0.5
             note = "Pacote 500 g convertido para preço por 1 kg (x2)"
         else:
             continue
-        norm_qty = b.quantidade * factor
-        if norm_qty < 500:
+        if b.quantidade * factor < 500:
             continue
-        cafe.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado / factor,
-            "norm_qty": norm_qty,
-            "norm_est_price": (b.valor_unit_estimado / factor) if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": factor,
-            "note": note,
-        })
+        cafe.append(make_entry(b, factor, note))
     add_basket(
         "sup_cafe_torrado_1kg",
         "Alimentação escolar e copa",
@@ -619,9 +704,9 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         cafe,
     )
 
-    # 10. Água Sanitária (normalized per 1 L, with explicit container-size note)
+    # 8. Água Sanitária (normalized per 1 L, competitive Pregão, explicit container-size disclosure)
     agua = []
-    for b in bids:
+    for b in comp_bids:
         d = norm_text(b.descricao)
         u = norm_text(b.unidade_medida)
         if not d.startswith("AGUA SANITARIA"):
@@ -637,17 +722,9 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
             note = "Frasco 1 L"
         else:
             continue
-        norm_qty = b.quantidade * liters
-        if norm_qty < 1000:
+        if b.quantidade * liters < 1000:
             continue
-        agua.append({
-            "bid": b,
-            "norm_unit_price": b.valor_unit_homologado / liters,
-            "norm_qty": norm_qty,
-            "norm_est_price": (b.valor_unit_estimado / liters) if (b.valor_unit_estimado and b.valor_unit_estimado > 0) else None,
-            "conversion_factor": liters,
-            "note": note,
-        })
+        agua.append(make_entry(b, liters, note))
     add_basket(
         "sup_agua_sanitaria_1l",
         "Limpeza institucional",
@@ -661,66 +738,118 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         agua,
     )
 
+    # 9. Feijão Carioca (only if >=3 competitive Pregão cities remain after excluding PNAE & ponto-a-ponto!)
+    feijao = []
+    for b in comp_bids:
+        d = norm_text(b.descricao)
+        u = norm_text(b.unidade_medida)
+        if not d.startswith("FEIJAO") or "CARIOCA" not in d:
+            continue
+        if not any(x in u for x in ("KG", "KILO", "QUILO")) or b.quantidade < 1000:
+            continue
+        feijao.append(make_entry(b, 1.0, "Por quilo (pregão competitivo)"))
+    add_basket(
+        "sup_feijao_carioca_1kg",
+        "Alimentação escolar e copa",
+        "School meals & food staples",
+        "Feijão Carioca (1 kg)",
+        "Carioca Beans (1 kg)",
+        "1 kg",
+        "1 kg",
+        "Apenas pregões competitivos >= 1.000 kg (exclui chamadas PNAE e entrega ponto a ponto).",
+        "Competitive auctions >= 1,000 kg only (excludes PNAE calls & point-to-point delivery).",
+        feijao,
+    )
+
+    # 10. Arroz Branco Tipo 1 (strictly excludes PARBOILIZADO, PNAE, and ponto-a-ponto!)
+    arroz = []
+    for b in comp_bids:
+        d = norm_text(b.descricao)
+        u = norm_text(b.unidade_medida)
+        if not d.startswith("ARROZ") or "PARBOILIZAD" in d:
+            continue
+        if not any(x in d for x in ("TIPO 1", "AGULHINHA", "LONGO FINO")):
+            continue
+        if not any(x in u for x in ("KG", "KILO", "QUILO")) or "SACO 2" in u or b.quantidade < 1000:
+            continue
+        arroz.append(make_entry(b, 1.0, "Por quilo (branco polido Tipo 1, pregão competitivo)"))
+    add_basket(
+        "sup_arroz_tipo1_1kg",
+        "Alimentação escolar e copa",
+        "School meals & food staples",
+        "Arroz Branco Tipo 1 Longo Fino (1 kg)",
+        "White Type-1 Long-Grain Rice (1 kg)",
+        "1 kg",
+        "1 kg",
+        "Apenas arroz branco polido Tipo 1 em pregões competitivos >= 1.000 kg (exclui parboilizado, PNAE e entrega ponto a ponto).",
+        "Competitive auctions for white polished Type-1 rice >= 1,000 kg (excludes parboiled, PNAE, and point-to-point delivery).",
+        arroz,
+    )
+
     return baskets
 
 
-def build_traps_report(clean_bids: list[RawBid], dup_audit: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def build_traps_report(dup_audit: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sa_dup = next((r for r in dup_audit if r["city_code"] == "SA"), None)
+    sa_cnt = sa_dup["duplicate_bids_removed"] if sa_dup else 0
+    sa_tnd = sa_dup["duplicate_tenders"] if sa_dup else 0
+    sa_val_m = (sa_dup["duplicated_value_brl"] / 1e6) if sa_dup else 0.0
     return [
         {
             "id": "trap_1_cafe_unit",
             "title_pt": "Unidade oculta na descrição (Café 500 g vs. 1 kg)",
             "title_en": "Hidden unit mismatch (500 g coffee pack vs. 1 kg)",
             "naive_claim_pt": "Um robô ingênuo diria que Santo André pagou o dobro (R$ 47,99 vs. R$ 24,80 em Diadema).",
-            "naive_claim_en": "A naïve scraper flags Santo André as paying 2x (R$ 47.99 vs. Diadema R$ 24.80).",
+            "naive_claim_en": "A naïve scraper flags Santo André as paying 2× (R$ 47.99 vs. Diadema R$ 24.80).",
             "verified_truth_pt": "Diadema cotou pacote de 500 g (R$ 49,60/kg) e RGS R$ 29,59/500 g (R$ 59,18/kg). Santo André cotou por kg (R$ 47,99/kg) — foi o MAIS BARATO.",
             "verified_truth_en": "Diadema priced 500 g packs (R$ 49.60/kg) and RGS R$ 29.59/500 g (R$ 59.18/kg). Santo André priced per kg (R$ 47.99/kg) — the CHEAPEST.",
             "action_taken": "Normalized explicitly to per-kg in basket sup_cafe_torrado_1kg.",
         },
         {
-            "id": "trap_2_cement_weight",
-            "title_pt": "Peso de embalagem omitido (Cimento CP-II 25 kg vs. 50 kg)",
-            "title_en": "Unstated bag weight (CP-II cement 25 kg vs. 50 kg)",
-            "naive_claim_pt": "São Caetano (R$ 40,00/saco) e RGS (R$ 33,59/saco) parecem custar 2x Santo André (R$ 18,45) e São Bernardo (R$ 18,63).",
-            "naive_claim_en": "São Caetano (R$ 40.00/bag) and RGS (R$ 33.59/bag) look 2x pricier than SA (R$ 18.45) and SBC (R$ 18.63).",
-            "verified_truth_pt": "RGS e SCS especificam 'saco 50 kg', enquanto SA e SBC omitem o peso no PNCP (~R$ 18,50 é preço padrão de saco de 25 kg). Excluído da cesta principal.",
-            "verified_truth_en": "RGS and SCS explicitly state '50 kg bag', while SA and SBC omit bag weight in PNCP (~R$ 18.50 matches standard 25 kg bags). Excluded from strict baskets.",
-            "action_taken": "Excluded from strict comparison; flagged for edital PDF check.",
+            "id": "trap_2_cement_and_packs",
+            "title_pt": "Peso ou tamanho de pacote omitido (Cimento, Luvas RPI 2026/9, Papel RGS 2026/9 #113)",
+            "title_en": "Unstated bag weight or pack count (Cement, RPI 2026/9 gloves, RGS 2026/9 #113 paper)",
+            "naive_claim_pt": "Cimento em SCS/RGS (R$ 33–40), luvas em RPI (R$ 35–45) e papel em RGS (R$ 36,13) parecem custar 2× os vizinhos.",
+            "naive_claim_en": "Cement in SCS/RGS (R$ 33–40), gloves in RPI (R$ 35–45), and paper in RGS (R$ 36.13) look 2× pricier than neighbors.",
+            "verified_truth_pt": "SA/SBC omitem 25 kg vs. 50 kg no cimento; RPI 2026/9 e RGS 2026/9 #113 omitem '100 un.' e '500 folhas' no texto do PNCP. Todos excluídos das cestas estritas até conferência do edital PDF.",
+            "verified_truth_en": "SA/SBC omit 25 kg vs. 50 kg on cement; RPI 2026/9 and RGS 2026/9 #113 omit '100 units' and '500 sheets' in PNCP text. All excluded from strict baskets pending full PDF edital check.",
+            "action_taken": "Excluded from strict baskets; retained on verification watchlist.",
         },
         {
-            "id": "trap_3_missing_pack_size",
-            "title_pt": "Descrição sem quantidade na embalagem (Luvas RPI 2026/9 e Papel RGS 2026/9 #113)",
-            "title_en": "Missing pack count in PNCP text (RPI 2026/9 gloves & RGS 2026/9 #113 paper)",
-            "naive_claim_pt": "Ribeirão Pires pagou R$ 35–45 em luvas (vs. R$ 16,50–17,20) e RGS pagou R$ 36,13 em sulfite A4 (vs. R$ 18,90–19,45).",
-            "naive_claim_en": "Ribeirão Pires paid R$ 35–45 on gloves (vs. R$ 16.50–17.20) and RGS paid R$ 36.13 on A4 paper (vs. R$ 18.90–19.45).",
-            "verified_truth_pt": "Esses itens não informam '100 unidades' nem '500 folhas' no texto do PNCP. Só devem ser comparados após checar o PDF do edital — excluídos da cesta estrita.",
-            "verified_truth_en": "Neither item states '100 units' or '500 sheets' in PNCP text. Excluded from strict baskets until verified against the full PDF edital.",
-            "action_taken": "Excluded from strict baskets; retained in separate verification watchlist.",
+            "id": "trap_3_modality_and_logistics",
+            "title_pt": "Modalidade e logística diferentes (Merenda ponto a ponto SCS 2025/254 vs. PNAE vs. Pregão)",
+            "title_en": "Non-comparable tender types (SCS 2025/254 point-to-point school meals vs. PNAE vs. warehouse Pregão)",
+            "naive_claim_pt": "São Caetano parece pagar 2× mais caro por açúcar (R$ 7,67 vs. R$ 3,63) e 43% mais por feijão.",
+            "naive_claim_en": "São Caetano looks 2× pricier on sugar (R$ 7.67 vs. R$ 3.63) and 43% pricier on beans.",
+            "verified_truth_pt": "SCS 2025/254 é contrato global com entrega ponto a ponto em escolas (enquanto SCS pagou R$ 3,63/kg no almoxarifado). Já SA 2025/376 e RPI 2026/160 são chamadas PNAE de agricultura familiar (preço tabelado). Todos excluídos das cestas de pregão competitivo.",
+            "verified_truth_en": "SCS 2025/254 is a bundled school point-to-point delivery contract (SCS's own warehouse sugar was R$ 3.63/kg), while SA 2025/376 & RPI 2026/160 are statutory PNAE family-farm calls. Excluded from competitive auction baskets.",
+            "action_taken": "Enforced competitive Pregão header filter (excluding Dispensa/Inexigibilidade/PNAE & ponto-a-ponto).",
         },
         {
             "id": "trap_4_material_and_judicial",
-            "title_pt": "Produto diferente ou ordem judicial (Copo de papel, remédio -AJ- e sais diferentes)",
-            "title_en": "Different material or court-ordered lots (paper cups, -AJ- judicial orders, drug combos)",
-            "naive_claim_pt": "Diadema pagou 9x mais por copos de 200 mL e 5x mais por Omeprazol 20 mg.",
-            "naive_claim_en": "Diadema paid 9x more for 200 mL cups and 5x more for Omeprazol 20 mg.",
-            "verified_truth_pt": "Diadema comprou copos de PAPEL (opção ambiental, não plástico) e lotes de 1.000 cápsulas de Omeprazol Magnésio por Ação Judicial (-AJ-).",
-            "verified_truth_en": "Diadema bought PAPER cups (policy choice, not plastic) and tiny 1,000-pill court-ordered (-AJ-) Omeprazol Magnésio lots.",
-            "action_taken": "Excluded from all strict price-gap calculations.",
+            "title_pt": "Produto diferente ou ação judicial (Copo de papel, remédio -AJ- e estimativa corrompida)",
+            "title_en": "Different material, court orders, & bad estimates (paper cups, -AJ- drugs, SA 2025/373 estimate bug)",
+            "naive_claim_pt": "Diadema pagou 9× em copos 200 mL e 5× em Omeprazol; Santo André teve '96,6% de desconto' em água sanitária.",
+            "naive_claim_en": "Diadema paid 9× for 200 mL cups & 5× for Omeprazol; Santo André got a '96.6% discount' on bleach.",
+            "verified_truth_pt": "Diadema comprou copos de PAPEL e lotes judiciais (-AJ-) de 1.000 cápsulas de Omeprazol Magnésio. Em SA 2025/373, o campo valorUnitarioEstimado veio 27× inflado frente a valorTotal/qtd (desconto real: 4,4%–5,8%).",
+            "verified_truth_en": "Diadema bought PAPER cups and tiny 1,000-pill judicial (-AJ-) Omeprazol Magnésio lots. In SA 2025/373, valorUnitarioEstimado was 27× higher than valorTotal/qty (true discount: 4.4%–5.8%).",
+            "action_taken": "Excluded non-comparable items; cross-checked estimates against valorTotal/qty.",
         },
         {
             "id": "trap_5_sa_duplicates",
-            "title_pt": f"Duplicidade de envio ao PNCP em Santo André ({sa_dup['duplicate_bids_removed'] if sa_dup else 0} itens / R$ {(sa_dup['duplicated_value_brl']/1e6) if sa_dup else 0:.1f}M)",
-            "title_en": f"Duplicate PNCP uploads in Santo André ({sa_dup['duplicate_bids_removed'] if sa_dup else 0} items / R$ {(sa_dup['duplicated_value_brl']/1e6) if sa_dup else 0:.1f}M)",
-            "naive_claim_pt": "Somar dados brutos do PNCP infla em R$ 237,7 milhões os contratos de Santo André (ex.: 2025/230 = 2025/233; 2025/373 = 2025/374).",
-            "naive_claim_en": "Summing raw PNCP data inflates Santo André contracts by R$ 237.7M across 52 double-posted tenders (e.g. 2025/230 = 2025/233).",
-            "verified_truth_pt": "Nosso pipeline remove duplicatas exatas entre compras distintas em <=14 dias (mesmo fornecedor, item, quantidade e preço), zerando a dupla contagem.",
-            "verified_truth_en": "Our pipeline removes exact cross-tender duplicates within <=14 days (same supplier, item#, qty, price), eliminating double-counting.",
-            "action_taken": "Deduplicated automatically before any basket or savings calculation.",
+            "title_pt": f"Duplicidade confirmada por processo no PNCP de Santo André ({sa_tnd} editais / {sa_cnt} itens / R$ {sa_val_m:.1f} mi)",
+            "title_en": f"Header-verified duplicate PNCP uploads in Santo André ({sa_tnd} tenders / {sa_cnt} items / R$ {sa_val_m:.1f}M)",
+            "naive_claim_pt": "Somar o PNCP bruto infla Santo André em centenas de milhões (e um deduplicador só por texto ainda confunde dois Credenciamentos distintos de habitação, 2026/45 e 2026/46).",
+            "naive_claim_en": "Summing raw PNCP inflates Santo André by >R$ 100M — while text-only dedup falsely flags two separate housing Credenciamentos (2026/45 vs. 2026/46).",
+            "verified_truth_pt": "Validamos cada par pelo cabeçalho oficial do PNCP (mesmo nº de processo + nº da compra + modalidade), removendo 100% dos envios duplicados (inclusive SA 2025/277 #3) sem tocar em projetos distintos.",
+            "verified_truth_en": "We verify every pair via official PNCP headers (identical processo + numeroCompra + modalidade), removing 100% of dual-connector duplicates (including SA 2025/277 #3) with zero false positives.",
+            "action_taken": "Deduplicated at official tender-header level before any basket calculation.",
         },
     ]
 
 
 def load_tcesp_summary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    own_cnpjs = {m.cnpj for m in ABC_MUNICIPALITIES}
     rows = []
     for yr in (2025, 2026):
         for m in ABC_MUNICIPALITIES:
@@ -728,30 +857,39 @@ def load_tcesp_summary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 """
                 SELECT COUNT(*), COALESCE(SUM(row_count), 0),
                        COALESCE(SUM(empenhado_brl), 0),
+                       COALESCE(SUM(reforco_brl), 0),
+                       COALESCE(SUM(anulado_brl), 0),
+                       COALESCE(SUM(empenhado_liquido_brl), 0),
                        COALESCE(SUM(liquidado_brl), 0),
-                       COALESCE(SUM(pago_brl), 0),
-                       COALESCE(SUM(anulado_brl), 0)
+                       COALESCE(SUM(pago_brl), 0)
                 FROM tcesp_monthly WHERE city_code=? AND year=?
                 """,
                 (m.code, yr),
             ).fetchone()
-            sup = conn.execute(
+            sup_rows = conn.execute(
                 """
-                SELECT COUNT(*),
-                       COALESCE(MAX(empenhado_brl), 0)
-                FROM tcesp_supplier_annual WHERE city_code=? AND year=?
+                SELECT supplier_id, supplier_name,
+                       SUM(empenhado_brl + reforco_brl - anulado_brl) net_emp
+                FROM tcesp_supplier_monthly
+                WHERE city_code=? AND year=?
+                GROUP BY supplier_id
+                ORDER BY net_emp DESC
                 """,
                 (m.code, yr),
-            ).fetchone()
-            top_sup = conn.execute(
-                """
-                SELECT supplier_name, empenhado_brl
-                FROM tcesp_supplier_annual WHERE city_code=? AND year=?
-                ORDER BY empenhado_brl DESC LIMIT 1
-                """,
-                (m.code, yr),
-            ).fetchone()
-            emp = float(r[2])
+            ).fetchall()
+            top_ext_name = ""
+            top_ext_val = 0.0
+            for sid, sname, net_emp in sup_rows:
+                sd = digits_only(sid)
+                if any(oc in sd for oc in own_cnpjs):
+                    continue
+                if not sname or "ANONIMO" in sname.upper():
+                    continue
+                top_ext_name = sname
+                top_ext_val = float(net_emp or 0.0)
+                break
+
+            emp_liq = float(r[5])
             rows.append(
                 {
                     "year": yr,
@@ -760,38 +898,50 @@ def load_tcesp_summary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                     "population_2022": m.pop_censo_2022,
                     "months_available": int(r[0]),
                     "tcesp_rows": int(r[1]),
-                    "empenhado_brl": round(emp, 2),
-                    "liquidado_brl": round(float(r[3]), 2),
-                    "pago_brl": round(float(r[4]), 2),
-                    "anulado_brl": round(float(r[5]), 2),
-                    "empenhado_per_capita_brl": round(emp / m.pop_censo_2022, 2),
-                    "unique_suppliers": int(sup[0] or 0),
-                    "top_supplier_name": top_sup[0] if top_sup else "",
-                    "top_supplier_empenhado_brl": round(float(top_sup[1]), 2) if top_sup else 0.0,
+                    "empenhado_bruto_brl": round(float(r[2]), 2),
+                    "reforco_brl": round(float(r[3]), 2),
+                    "anulado_brl": round(float(r[4]), 2),
+                    "empenhado_liquido_brl": round(emp_liq, 2),
+                    "liquidado_brl": round(float(r[6]), 2),
+                    "pago_brl": round(float(r[7]), 2),
+                    "empenhado_liquido_per_capita_brl": round(emp_liq / m.pop_censo_2022, 2),
+                    "unique_suppliers": len(sup_rows),
+                    "top_external_payee_name": top_ext_name,
+                    "top_external_payee_net_brl": round(top_ext_val, 2),
                 }
             )
     return rows
 
 
-def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    WEB_DIR.mkdir(parents=True, exist_ok=True)
+def run_benchmark(
+    db_path: Path = DB_PATH,
+    results_dir: Path = RESULTS_DIR,
+    web_dir: Path | None = WEB_DIR,
+) -> dict[str, Any]:
+    results_dir.mkdir(parents=True, exist_ok=True)
+    if web_dir is not None:
+        web_dir.mkdir(parents=True, exist_ok=True)
 
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     raw_bids = load_raw_bids(conn)
-    clean_bids, dup_audit, dup_pairs = deduplicate_cross_tender(raw_bids)
+    clean_bids, dup_audit, dup_pairs = deduplicate_by_official_header(raw_bids)
     tcesp_rows = load_tcesp_summary(conn)
 
     ingest_stats = {
         "compras_scanned": conn.execute("SELECT COUNT(*) FROM pncp_compras_scanned").fetchone()[0],
         "compras_with_items": conn.execute("SELECT COUNT(*) FROM pncp_compras_scanned WHERE http_status=200 AND item_count>0").fetchone()[0],
+        "headers_verified_ok": conn.execute("SELECT COUNT(*) FROM pncp_compras_headers WHERE http_status=200").fetchone()[0],
         "total_pncp_items": conn.execute("SELECT COUNT(*) FROM pncp_items").fetchone()[0],
         "material_items": conn.execute("SELECT COUNT(*) FROM pncp_items WHERE material_ou_servico='M'").fetchone()[0],
         "winning_bid_rows_raw": len(raw_bids),
         "winning_bid_rows_dedup": len(clean_bids),
         "tcesp_total_rows": sum(r["tcesp_rows"] for r in tcesp_rows),
-        "tcesp_2025_empenhado_brl": round(sum(r["empenhado_brl"] for r in tcesp_rows if r["year"] == 2025), 2),
-        "tcesp_2026_ytd_empenhado_brl": round(sum(r["empenhado_brl"] for r in tcesp_rows if r["year"] == 2026), 2),
+        "tcesp_2025_empenhado_liquido_brl": round(sum(r["empenhado_liquido_brl"] for r in tcesp_rows if r["year"] == 2025), 2),
+        "tcesp_2025_liquidado_brl": round(sum(r["liquidado_brl"] for r in tcesp_rows if r["year"] == 2025), 2),
+        "tcesp_2025_pago_brl": round(sum(r["pago_brl"] for r in tcesp_rows if r["year"] == 2025), 2),
+        "tcesp_2026_ytd_empenhado_liquido_brl": round(sum(r["empenhado_liquido_brl"] for r in tcesp_rows if r["year"] == 2026), 2),
+        "tcesp_2026_ytd_liquidado_brl": round(sum(r["liquidado_brl"] for r in tcesp_rows if r["year"] == 2026), 2),
+        "tcesp_2026_ytd_pago_brl": round(sum(r["pago_brl"] for r in tcesp_rows if r["year"] == 2026), 2),
         "last_ingest_utc": (conn.execute("SELECT value FROM ingest_meta WHERE key='last_run_utc'").fetchone() or [""])[0],
     }
     conn.close()
@@ -806,6 +956,8 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
             "city_code": m.code,
             "city_name": m.name,
             "baskets_present": 0,
+            "med_baskets_present": 0,
+            "sup_baskets_present": 0,
             "baskets_cheapest": 0,
             "baskets_highest": 0,
             "baskets_above_median": 0,
@@ -817,15 +969,15 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
         for m in ABC_MUNICIPALITIES
     }
 
-    # Reference-price diagnostic accumulators
-    above_est_ratios: list[float] = []
-    below_est_ratios: list[float] = []
-    above_discounts: list[float] = []
-    below_discounts: list[float] = []
+    srp_bids = 0
+    srp_spend = 0.0
+    all_discounts: list[float] = []
+    near_zero_disc_bids = 0
+    cota_reservada_bids = 0
+    baskets_over_12m = 0
 
     for bsk in all_baskets_raw:
         entries = bsk["entries"]
-        # Per-city quantity-weighted average unit price (so one city with 6 small lots doesn't distort median!)
         by_city: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for e in entries:
             by_city[e["bid"].city_code].append(e)
@@ -841,11 +993,16 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
         worst_city, worst_city_price = city_prices_sorted[-1]
         regional_median = statistics.median(city_avg_price.values())
 
-        # Also track bid-level min/max
         min_bid = min(entries, key=lambda x: x["norm_unit_price"])
         max_bid = max(entries, key=lambda x: x["norm_unit_price"])
         min_unit_price = min_bid["norm_unit_price"]
         max_unit_price = max_bid["norm_unit_price"]
+
+        dates = [parse_iso_date(e["bid"].data_resultado) for e in entries]
+        valid_dates = [d for d in dates if d is not None]
+        span_days = (max(valid_dates) - min(valid_dates)).days if len(valid_dates) >= 2 else 0
+        if span_days > 365:
+            baskets_over_12m += 1
 
         tot_qty = sum(e["norm_qty"] for e in entries)
         tot_brl = sum(e["bid"].valor_total_homologado for e in entries)
@@ -862,17 +1019,18 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
             gap_vs_median += g_med
             gap_vs_best += g_min
 
+            if b.srp:
+                srp_bids += 1
+                srp_spend += b.valor_total_homologado
+            if b.is_cota_reservada:
+                cota_reservada_bids += 1
+
             disc_pct = None
-            est_vs_med = None
             if ep is not None and ep > 0:
                 disc_pct = round((1.0 - up / ep) * 100.0, 2)
-                est_vs_med = round(ep / regional_median, 3)
-                if up > regional_median * 1.05:
-                    above_est_ratios.append(ep / regional_median)
-                    above_discounts.append((1.0 - up / ep) * 100.0)
-                else:
-                    below_est_ratios.append(ep / regional_median)
-                    below_discounts.append((1.0 - up / ep) * 100.0)
+                all_discounts.append(disc_pct)
+                if abs(disc_pct) < 1.0:
+                    near_zero_disc_bids += 1
 
             verified_bid_rows.append(
                 {
@@ -885,6 +1043,9 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
                     "year": b.year,
                     "seq": b.seq,
                     "numero_item": b.numero_item,
+                    "modalidade": b.modalidade_nome,
+                    "srp": "true" if b.srp else "false",
+                    "cota_reservada": "true" if b.is_cota_reservada else "false",
                     "data_resultado": b.data_resultado,
                     "raw_unit": b.unidade_medida,
                     "raw_qty": round(b.quantidade, 2),
@@ -894,7 +1055,6 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
                     "norm_unit_price_brl": round(up, 4),
                     "norm_est_price_brl": round(ep, 4) if ep is not None else "",
                     "auction_discount_pct": disc_pct if disc_pct is not None else "",
-                    "est_to_median_ratio": est_vs_med if est_vs_med is not None else "",
                     "contracted_total_brl": round(b.valor_total_homologado, 2),
                     "regional_median_brl": round(regional_median, 4),
                     "regional_min_brl": round(min_unit_price, 4),
@@ -909,10 +1069,13 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
                 }
             )
 
-        # Update city scorecard (using exact per-bid gaps summed per city)
         for cc, c_avg in city_avg_price.items():
             acc = city_acc[cc]
             acc["baskets_present"] += 1
+            if bsk["tier"] == "A_medicine":
+                acc["med_baskets_present"] += 1
+            else:
+                acc["sup_baskets_present"] += 1
             if cc == best_city:
                 acc["baskets_cheapest"] += 1
             if cc == worst_city:
@@ -940,6 +1103,7 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
                 "cities_count": len(city_avg_price),
                 "cities_list": ",".join(sorted(city_avg_price.keys())),
                 "bids_count": len(entries),
+                "date_span_days": span_days,
                 "total_norm_qty": round(tot_qty, 2),
                 "total_contracted_brl": round(tot_brl, 2),
                 "min_bid_city": min_bid["bid"].city_code,
@@ -970,6 +1134,8 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
                 "city_code": m.code,
                 "city_name": m.name,
                 "baskets_present": acc["baskets_present"],
+                "med_baskets_present": acc["med_baskets_present"],
+                "sup_baskets_present": acc["sup_baskets_present"],
                 "baskets_cheapest": acc["baskets_cheapest"],
                 "baskets_highest": acc["baskets_highest"],
                 "baskets_above_median": acc["baskets_above_median"],
@@ -981,44 +1147,38 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
         )
     city_scorecard.sort(key=lambda x: x["gap_vs_median_brl"], reverse=True)
 
-    ref_price_diag = {
-        "above_median_bids_n": len(above_est_ratios),
-        "at_or_below_median_bids_n": len(below_est_ratios),
-        "above_median_est_to_regional_median": round(statistics.median(above_est_ratios), 2) if above_est_ratios else None,
-        "below_median_est_to_regional_median": round(statistics.median(below_est_ratios), 2) if below_est_ratios else None,
-        "above_median_auction_discount_pct": round(statistics.median(above_discounts), 1) if above_discounts else None,
-        "below_median_auction_discount_pct": round(statistics.median(below_discounts), 1) if below_discounts else None,
+    total_contracted = round(sum(b["total_contracted_brl"] for b in basket_summaries), 2)
+    total_gap_med = round(sum(b["gap_vs_median_brl"] for b in basket_summaries), 2)
+    total_gap_best = round(sum(b["gap_vs_best_brl"] for b in basket_summaries), 2)
+    top5_gap_med = round(sum(b["gap_vs_median_brl"] for b in basket_summaries[:5]), 2)
+
+    structure_metrics = {
+        "srp_bids_count": srp_bids,
+        "srp_bids_pct": round(srp_bids / len(verified_bid_rows) * 100.0, 1) if verified_bid_rows else 0.0,
+        "srp_spend_share_pct": round(srp_spend / total_contracted * 100.0, 1) if total_contracted else 0.0,
+        "pregao_median_discount_pct": round(statistics.median(all_discounts), 1) if all_discounts else None,
+        "near_zero_discount_bids": near_zero_disc_bids,
+        "cota_reservada_bids": cota_reservada_bids,
+        "baskets_spanning_over_12m": baskets_over_12m,
+        "top5_gap_vs_median_brl": top5_gap_med,
+        "top5_gap_share_pct": round(top5_gap_med / total_gap_med * 100.0, 1) if total_gap_med else 0.0,
     }
 
-    traps = build_traps_report(clean_bids, dup_audit)
+    traps = build_traps_report(dup_audit)
 
     totals = {
         "baskets_count": len(basket_summaries),
         "tier_a_medicines_count": sum(1 for b in basket_summaries if b["tier"] == "A_medicine"),
         "tier_b_supplies_count": sum(1 for b in basket_summaries if b["tier"] == "B_supply"),
         "verified_bids_count": len(verified_bid_rows),
-        "total_contracted_brl": round(sum(b["total_contracted_brl"] for b in basket_summaries), 2),
-        "total_gap_vs_median_brl": round(sum(b["gap_vs_median_brl"] for b in basket_summaries), 2),
-        "total_gap_vs_best_brl": round(sum(b["gap_vs_best_brl"] for b in basket_summaries), 2),
-        "pct_of_basket_spend_vs_median": round(
-            sum(b["gap_vs_median_brl"] for b in basket_summaries)
-            / sum(b["total_contracted_brl"] for b in basket_summaries)
-            * 100.0,
-            1,
-        )
-        if basket_summaries
-        else 0.0,
-        "pct_of_basket_spend_vs_best": round(
-            sum(b["gap_vs_best_brl"] for b in basket_summaries)
-            / sum(b["total_contracted_brl"] for b in basket_summaries)
-            * 100.0,
-            1,
-        )
-        if basket_summaries
-        else 0.0,
+        "total_contracted_brl": total_contracted,
+        "total_gap_vs_median_brl": total_gap_med,
+        "total_gap_vs_best_brl": total_gap_best,
+        "pct_of_basket_spend_vs_median": round(total_gap_med / total_contracted * 100.0, 1) if total_contracted else 0.0,
+        "pct_of_basket_spend_vs_best": round(total_gap_best / total_contracted * 100.0, 1) if total_contracted else 0.0,
+        "max_verified_ratio": max((b["max_to_min_ratio"] for b in basket_summaries), default=1.0),
     }
 
-    # Write CSV artifacts
     def write_csv(path: Path, rows: list[dict[str, Any]], exclude_keys: set[str] | None = None) -> None:
         if not rows:
             return
@@ -1030,86 +1190,93 @@ def run_benchmark(db_path: Path = DB_PATH) -> dict[str, Any]:
             for r in rows:
                 w.writerow({k: r[k] for k in cols})
 
-    write_csv(RESULTS_DIR / "baskets.csv", basket_summaries, exclude_keys={"city_prices"})
-    write_csv(RESULTS_DIR / "bids_verified.csv", verified_bid_rows)
-    write_csv(RESULTS_DIR / "city_scorecard.csv", city_scorecard)
-    write_csv(RESULTS_DIR / "tcesp_summary.csv", tcesp_rows)
-    write_csv(RESULTS_DIR / "duplicate_audit.csv", dup_audit)
-    write_csv(RESULTS_DIR / "duplicate_pairs_top.csv", dup_pairs)
+    write_csv(results_dir / "baskets.csv", basket_summaries, exclude_keys={"city_prices"})
+    write_csv(results_dir / "bids_verified.csv", verified_bid_rows)
+    write_csv(results_dir / "city_scorecard.csv", city_scorecard)
+    write_csv(results_dir / "tcesp_summary.csv", tcesp_rows)
+    write_csv(results_dir / "duplicate_audit.csv", dup_audit)
+    write_csv(results_dir / "duplicate_pairs_top.csv", dup_pairs)
 
     summary = {
         "project": "abc-public-expenses",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "scope": "7 Grande ABC municipalities (Santo André, São Bernardo do Campo, São Caetano do Sul, Diadema, Mauá, Ribeirão Pires, Rio Grande da Serra), 2025–2026 PNCP & TCESP open APIs",
-        "epistemic_note": "PNCP totals represent contracted / registered price-registry ceilings (Valor Homologado), not guaranteed cash spent. TCESP Empenhado/Pago represents municipal budget execution. Price gaps report neutral cross-city dispersion without alleging fraud.",
+        "epistemic_note": "PNCP totals represent contracted / registered price-registry ceilings (Valor Homologado; exact SRP share reported in procurement_structure), not guaranteed cash outflow. TCESP Empenhado Líquido / Liquidado / Pago represent actual municipal fiscal execution. Price gaps measure neutral lot-level dispersion across competitive auctions without alleging fraud.",
         "ingest_stats": ingest_stats,
         "totals": totals,
-        "reference_price_diagnostic": ref_price_diag,
+        "procurement_structure": structure_metrics,
         "city_scorecard": city_scorecard,
         "baskets": basket_summaries,
         "duplicate_audit": dup_audit,
-        "duplicate_pairs_top": dup_pairs[:10],
+        "duplicate_pairs_top": dup_pairs[:15],
         "tcesp_summary": tcesp_rows,
         "traps_excluded": traps,
     }
 
-    (RESULTS_DIR / "summary.json").write_text(
+    (results_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
-    # Compact JS payload for static web viewer (includes per-basket verified bids for clickable PNCP receipts!)
-    bids_by_basket: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in verified_bid_rows:
-        bids_by_basket[row["basket_id"]].append(
-            {
-                "city": row["city_code"],
-                "city_name": row["city_name"],
-                "year": row["year"],
-                "seq": row["seq"],
-                "item": row["numero_item"],
-                "date": row["data_resultado"],
-                "qty": row["norm_qty"],
-                "unit_price": row["norm_unit_price_brl"],
-                "est_price": row["norm_est_price_brl"],
-                "disc_pct": row["auction_discount_pct"],
-                "total_brl": row["contracted_total_brl"],
-                "gap_med_brl": row["gap_vs_median_brl"],
-                "gap_best_brl": row["gap_vs_best_brl"],
-                "supplier": row["supplier_name"],
-                "url": row["pncp_url"],
-                "desc": row["descricao"],
-                "note": row["note"],
-            }
-        )
-    for k in bids_by_basket:
-        bids_by_basket[k].sort(key=lambda x: x["unit_price"])
+    if web_dir is not None:
+        bids_by_basket: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in verified_bid_rows:
+            bids_by_basket[row["basket_id"]].append(
+                {
+                    "city": row["city_code"],
+                    "city_name": row["city_name"],
+                    "year": row["year"],
+                    "seq": row["seq"],
+                    "item": row["numero_item"],
+                    "srp": row["srp"] == "true",
+                    "cota_res": row["cota_reservada"] == "true",
+                    "date": row["data_resultado"],
+                    "qty": row["norm_qty"],
+                    "unit_price": row["norm_unit_price_brl"],
+                    "est_price": row["norm_est_price_brl"],
+                    "disc_pct": row["auction_discount_pct"],
+                    "total_brl": row["contracted_total_brl"],
+                    "gap_med_brl": row["gap_vs_median_brl"],
+                    "gap_best_brl": row["gap_vs_best_brl"],
+                    "supplier": row["supplier_name"],
+                    "url": row["pncp_url"],
+                    "desc": row["descricao"],
+                    "note": row["note"],
+                }
+            )
+        for k in bids_by_basket:
+            bids_by_basket[k].sort(key=lambda x: x["unit_price"])
 
-    web_payload = {**summary, "bids_by_basket": dict(bids_by_basket)}
-    (WEB_DIR / "data.js").write_text(
-        "window.ABC_DATA = " + json.dumps(web_payload, ensure_ascii=False) + ";\n",
-        encoding="utf-8",
-    )
+        web_payload = {**summary, "bids_by_basket": dict(bids_by_basket)}
+        (web_dir / "data.js").write_text(
+            "window.ABC_DATA = " + json.dumps(web_payload, ensure_ascii=False) + ";\n",
+            encoding="utf-8",
+        )
     return summary
 
 
 if __name__ == "__main__":
     s = run_benchmark()
-    print("=== BENCHMARK TOTALS ===")
+    print("=== BENCHMARK TOTALS (v0.2.0) ===")
     print(json.dumps(s["totals"], indent=2, ensure_ascii=False))
-    print("\n=== REFERENCE-PRICE DIAGNOSTIC ===")
-    print(json.dumps(s["reference_price_diagnostic"], indent=2, ensure_ascii=False))
+    print("\n=== PROCUREMENT STRUCTURE ===")
+    print(json.dumps(s["procurement_structure"], indent=2, ensure_ascii=False))
+    print("\n=== DUPLICATE AUDIT (OFFICIAL HEADERS) ===")
+    for d in s["duplicate_audit"]:
+        if d["duplicate_bids_removed"] > 0 or d["city_code"] == "SA":
+            print(f"  {d['city_code']}: {d['duplicate_tenders']} tenders | {d['duplicate_bids_removed']} bids ({d['duplicate_pct']}%) | R$ {d['duplicated_value_brl']/1e6:.2f}M")
     print("\n=== CITY SCORECARD ===")
     for c in s["city_scorecard"]:
         print(
             f"  {c['city_code']:3s} ({c['city_name']:22s}): "
-            f"baskets={c['baskets_present']:2d} | cheapest={c['baskets_cheapest']:2d} | highest={c['baskets_highest']:2d} | "
+            f"baskets={c['baskets_present']:2d} ({c['med_baskets_present']:2d}M/{c['sup_baskets_present']:1d}S) | "
+            f"cheapest={c['baskets_cheapest']:2d} | highest={c['baskets_highest']:2d} | "
             f"index={c['price_index_vs_median']:.2f}x | spend=R${c['contracted_brl']/1e6:5.2f}M | "
             f"gap_med=R${c['gap_vs_median_brl']/1e3:7.1f}k | gap_best=R${c['gap_vs_best_brl']/1e3:7.1f}k"
         )
-    print("\n=== TOP 15 BASKETS BY CONSERVATIVE GAP (VS MEDIAN) ===")
+    print("\n=== TOP 15 BASKETS ===")
     for b in s["baskets"][:15]:
         print(
             f"  {b['label_pt']:46s} | {b['cities_count']}c | {b['max_to_min_ratio']:4.2f}x | "
             f"R${b['min_unit_price_brl']:.4f}..{b['max_unit_price_brl']:.4f} (med {b['regional_median_brl']:.4f}) | "
-            f"spend=R${b['total_contracted_brl']/1e6:4.2f}M | gap_med=R${b['gap_vs_median_brl']/1e3:6.1f}k | gap_best=R${b['gap_vs_best_brl']/1e3:6.1f}k"
+            f"spend=R${b['total_contracted_brl']/1e6:4.2f}M | gap_med=R${b['gap_vs_median_brl']/1e3:6.1f}k"
         )

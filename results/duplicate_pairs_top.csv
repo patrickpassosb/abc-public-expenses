@@ -1,21 +1,53 @@
-city_code,year,kept_seq,dropped_seq,kept_url,dropped_url,identical_items,duplicated_value_brl
-SA,2026,45,46,https://pncp.gov.br/app/editais/46522942000130/2026/45,https://pncp.gov.br/app/editais/46522942000130/2026/46,3,108300000.0
-SA,2025,373,374,https://pncp.gov.br/app/editais/46522942000130/2025/373,https://pncp.gov.br/app/editais/46522942000130/2025/374,144,36344869.79
-SA,2025,328,329,https://pncp.gov.br/app/editais/46522942000130/2025/328,https://pncp.gov.br/app/editais/46522942000130/2025/329,11,27338668.75
-SA,2025,409,410,https://pncp.gov.br/app/editais/46522942000130/2025/409,https://pncp.gov.br/app/editais/46522942000130/2025/410,8,26317540.4
-SA,2025,237,240,https://pncp.gov.br/app/editais/46522942000130/2025/237,https://pncp.gov.br/app/editais/46522942000130/2025/240,23,3896426.12
-SA,2025,276,277,https://pncp.gov.br/app/editais/46522942000130/2025/276,https://pncp.gov.br/app/editais/46522942000130/2025/277,22,3757281.94
-SA,2026,276,278,https://pncp.gov.br/app/editais/46522942000130/2026/276,https://pncp.gov.br/app/editais/46522942000130/2026/278,10,3722084.0
-SA,2025,357,358,https://pncp.gov.br/app/editais/46522942000130/2025/357,https://pncp.gov.br/app/editais/46522942000130/2025/358,1,3604972.02
-SA,2025,261,265,https://pncp.gov.br/app/editais/46522942000130/2025/261,https://pncp.gov.br/app/editais/46522942000130/2025/265,8,3096180.0
-SA,2025,287,288,https://pncp.gov.br/app/editais/46522942000130/2025/287,https://pncp.gov.br/app/editais/46522942000130/2025/288,2,2837744.68
-SA,2025,230,233,https://pncp.gov.br/app/editais/46522942000130/2025/230,https://pncp.gov.br/app/editais/46522942000130/2025/233,27,2832862.77
-SA,2026,257,260,https://pncp.gov.br/app/editais/46522942000130/2026/257,https://pncp.gov.br/app/editais/46522942000130/2026/260,9,1871702.7
-SA,2025,236,239,https://pncp.gov.br/app/editais/46522942000130/2025/236,https://pncp.gov.br/app/editais/46522942000130/2025/239,1,1710000.0
-SA,2025,380,381,https://pncp.gov.br/app/editais/46522942000130/2025/380,https://pncp.gov.br/app/editais/46522942000130/2025/381,1,1699985.0
-SA,2025,285,286,https://pncp.gov.br/app/editais/46522942000130/2025/285,https://pncp.gov.br/app/editais/46522942000130/2025/286,2,1502617.5
-SA,2025,241,242,https://pncp.gov.br/app/editais/46522942000130/2025/241,https://pncp.gov.br/app/editais/46522942000130/2025/242,22,1325238.65
-SA,2025,404,406,https://pncp.gov.br/app/editais/46522942000130/2025/404,https://pncp.gov.br/app/editais/46522942000130/2025/406,4,791392.32
-SA,2025,268,269,https://pncp.gov.br/app/editais/46522942000130/2025/268,https://pncp.gov.br/app/editais/46522942000130/2025/269,6,546033.09
-SA,2026,249,250,https://pncp.gov.br/app/editais/46522942000130/2026/249,https://pncp.gov.br/app/editais/46522942000130/2026/250,48,545373.63
-SA,2025,355,356,https://pncp.gov.br/app/editais/46522942000130/2025/355,https://pncp.gov.br/app/editais/46522942000130/2025/356,1,543000.0
+city_code,processo,numero_compra_kept,numero_compra_dropped,modalidade,kept_tender,dropped_tender,kept_url,dropped_url,dropped_items,duplicated_value_brl
+SA,24255/2024,022,022/2025,Pregão - Eletrônico,2025/373,2025/374,https://pncp.gov.br/app/editais/46522942000130/2025/373,https://pncp.gov.br/app/editais/46522942000130/2025/374,144,36344869.79
+SA,4297/2025,018,018/2025,Pregão - Eletrônico,2025/328,2025/329,https://pncp.gov.br/app/editais/46522942000130/2025/328,https://pncp.gov.br/app/editais/46522942000130/2025/329,11,27338668.75
+SA,16520/2025,026,026/2025,Pregão - Eletrônico,2025/409,2025/410,https://pncp.gov.br/app/editais/46522942000130/2025/409,https://pncp.gov.br/app/editais/46522942000130/2025/410,8,26317540.4
+SA,21300/2024,433,433/2025,Pregão - Eletrônico,2025/276,2025/277,https://pncp.gov.br/app/editais/46522942000130/2025/276,https://pncp.gov.br/app/editais/46522942000130/2025/277,23,3962961.94
+SA,21297/2024,414,414/2025,Pregão - Eletrônico,2025/237,2025/240,https://pncp.gov.br/app/editais/46522942000130/2025/237,https://pncp.gov.br/app/editais/46522942000130/2025/240,25,3898070.03
+SA,5.893/2025,432,432/2026,Pregão - Eletrônico,2026/276,2026/278,https://pncp.gov.br/app/editais/46522942000130/2026/276,https://pncp.gov.br/app/editais/46522942000130/2026/278,10,3722084.0
+SA,12120/2025,021,021/2025,Pregão - Eletrônico,2025/357,2025/358,https://pncp.gov.br/app/editais/46522942000130/2025/357,https://pncp.gov.br/app/editais/46522942000130/2025/358,1,3604972.02
+SA,17237/2024,426,426/2025,Pregão - Eletrônico,2025/261,2025/265,https://pncp.gov.br/app/editais/46522942000130/2025/261,https://pncp.gov.br/app/editais/46522942000130/2025/265,8,3096180.0
+SA,1509/2025,418,418/2025,Pregão - Eletrônico,2025/230,2025/233,https://pncp.gov.br/app/editais/46522942000130/2025/230,https://pncp.gov.br/app/editais/46522942000130/2025/233,29,2840268.98
+SA,960/2025,009,009/2025,Pregão - Eletrônico,2025/287,2025/288,https://pncp.gov.br/app/editais/46522942000130/2025/287,https://pncp.gov.br/app/editais/46522942000130/2025/288,2,2837744.68
+SA,8686/2025,015,015/2025,Pregão - Eletrônico,2025/313,2025/314,https://pncp.gov.br/app/editais/46522942000130/2025/313,https://pncp.gov.br/app/editais/46522942000130/2025/314,6,1980498.0
+SA,1463/2026,427,427/2026,Pregão - Eletrônico,2026/257,2026/260,https://pncp.gov.br/app/editais/46522942000130/2026/257,https://pncp.gov.br/app/editais/46522942000130/2026/260,9,1871702.7
+SA,2719/2025,415,415/2025,Pregão - Eletrônico,2025/236,2025/239,https://pncp.gov.br/app/editais/46522942000130/2025/236,https://pncp.gov.br/app/editais/46522942000130/2025/239,1,1710000.0
+SA,4747/2025,448,448/2025,Pregão - Eletrônico,2025/380,2025/381,https://pncp.gov.br/app/editais/46522942000130/2025/380,https://pncp.gov.br/app/editais/46522942000130/2025/381,1,1699985.0
+SA,16353/2024,425,425/2025,Pregão - Eletrônico,2025/257,2025/259,https://pncp.gov.br/app/editais/46522942000130/2025/257,https://pncp.gov.br/app/editais/46522942000130/2025/259,9,1699974.0
+SA,1495/2025,419,419/2025,Pregão - Eletrônico,2025/241,2025/242,https://pncp.gov.br/app/editais/46522942000130/2025/241,https://pncp.gov.br/app/editais/46522942000130/2025/242,23,1673238.65
+SA,21441/2024,008,008/2025,Pregão - Eletrônico,2025/285,2025/286,https://pncp.gov.br/app/editais/46522942000130/2025/285,https://pncp.gov.br/app/editais/46522942000130/2025/286,2,1502617.5
+SA,11419/2025,025,025/2025,Pregão - Eletrônico,2025/404,2025/406,https://pncp.gov.br/app/editais/46522942000130/2025/404,https://pncp.gov.br/app/editais/46522942000130/2025/406,4,791392.32
+SA,21299/2024,430,430/2025,Pregão - Eletrônico,2025/268,2025/269,https://pncp.gov.br/app/editais/46522942000130/2025/268,https://pncp.gov.br/app/editais/46522942000130/2025/269,6,546033.09
+SA,2785/2025,424,424/2026,Pregão - Eletrônico,2026/249,2026/250,https://pncp.gov.br/app/editais/46522942000130/2026/249,https://pncp.gov.br/app/editais/46522942000130/2026/250,48,545373.63
+SA,17625/2024,445,445/2025,Pregão - Eletrônico,2025/355,2025/356,https://pncp.gov.br/app/editais/46522942000130/2025/355,https://pncp.gov.br/app/editais/46522942000130/2025/356,1,543000.0
+SA,1510/2025,420,420/2025,Pregão - Eletrônico,2025/243,2025/246,https://pncp.gov.br/app/editais/46522942000130/2025/243,https://pncp.gov.br/app/editais/46522942000130/2025/246,12,402486.85
+SA,15766/2025,414,414/2026,Pregão - Eletrônico,2026/153,2026/160,https://pncp.gov.br/app/editais/46522942000130/2026/153,https://pncp.gov.br/app/editais/46522942000130/2026/160,3,353176.0
+SA,21904/2024,435,435/2025,Pregão - Eletrônico,2025/283,2025/284,https://pncp.gov.br/app/editais/46522942000130/2025/283,https://pncp.gov.br/app/editais/46522942000130/2025/284,31,344291.28
+SA,26519/2023,449,449/2025,Pregão - Eletrônico,2025/395,2025/397,https://pncp.gov.br/app/editais/46522942000130/2025/395,https://pncp.gov.br/app/editais/46522942000130/2025/397,1,317000.0
+SA,92/2023,419,419/2026,Pregão - Eletrônico,2026/227,2026/228,https://pncp.gov.br/app/editais/46522942000130/2026/227,https://pncp.gov.br/app/editais/46522942000130/2026/228,1,297000.0
+SA,13580/2024,416,416/2025,Pregão - Eletrônico,2025/228,2025/231,https://pncp.gov.br/app/editais/46522942000130/2025/228,https://pncp.gov.br/app/editais/46522942000130/2025/231,18,292891.8
+SA,12783/2025,443,443/2025,Pregão - Eletrônico,2025/339,2025/340,https://pncp.gov.br/app/editais/46522942000130/2025/339,https://pncp.gov.br/app/editais/46522942000130/2025/340,1,288960.0
+SA,16056/2025,408,408/2026,Pregão - Eletrônico,2026/77,2026/78,https://pncp.gov.br/app/editais/46522942000130/2026/77,https://pncp.gov.br/app/editais/46522942000130/2026/78,1,285999.96
+SA,36/2026,422,422/2026,Pregão - Eletrônico,2026/240,2026/241,https://pncp.gov.br/app/editais/46522942000130/2026/240,https://pncp.gov.br/app/editais/46522942000130/2026/241,1,251798.0
+SA,1497/2025,438,438/2025,Pregão - Eletrônico,2025/309,2025/310,https://pncp.gov.br/app/editais/46522942000130/2025/309,https://pncp.gov.br/app/editais/46522942000130/2025/310,3,240465.6
+SA,5892/2025,429,429/2026,Pregão - Eletrônico,2026/262,2026/263,https://pncp.gov.br/app/editais/46522942000130/2026/262,https://pncp.gov.br/app/editais/46522942000130/2026/263,30,230000.0
+SA,1.511/2025,440,440/2025,Pregão - Eletrônico,2025/325,2025/327,https://pncp.gov.br/app/editais/46522942000130/2025/325,https://pncp.gov.br/app/editais/46522942000130/2025/327,27,229433.96
+SA,12418/2025,444,444/2025,Pregão - Eletrônico,2025/343,2025/344,https://pncp.gov.br/app/editais/46522942000130/2025/343,https://pncp.gov.br/app/editais/46522942000130/2025/344,2,219500.0
+SA,9465/2025,020,020/2025,Pregão - Eletrônico,2025/350,2025/351,https://pncp.gov.br/app/editais/46522942000130/2025/350,https://pncp.gov.br/app/editais/46522942000130/2025/351,16,158990.44
+SA,24253/2024,446,446/2025,Pregão - Eletrônico,2025/365,2025/366,https://pncp.gov.br/app/editais/46522942000130/2025/365,https://pncp.gov.br/app/editais/46522942000130/2025/366,2,152993.9
+SA,16267/2025,423,423/2026,Pregão - Eletrônico,2026/238,2026/239,https://pncp.gov.br/app/editais/46522942000130/2026/238,https://pncp.gov.br/app/editais/46522942000130/2026/239,1,149798.0
+SA,24254/2024,012,012/2025,Pregão - Eletrônico,2025/305,2025/306,https://pncp.gov.br/app/editais/46522942000130/2025/305,https://pncp.gov.br/app/editais/46522942000130/2025/306,1,149356.08
+SA,16354/2024,437,437/2025,Pregão - Eletrônico,2025/296,2025/297,https://pncp.gov.br/app/editais/46522942000130/2025/296,https://pncp.gov.br/app/editais/46522942000130/2025/297,8,147948.0
+SA,10.461/2025,431,431/2026,Pregão - Eletrônico,2026/274,2026/275,https://pncp.gov.br/app/editais/46522942000130/2026/274,https://pncp.gov.br/app/editais/46522942000130/2026/275,8,72451.0
+SA,20707/2024,421,421/2025,Pregão - Eletrônico,2025/244,2025/247,https://pncp.gov.br/app/editais/46522942000130/2025/244,https://pncp.gov.br/app/editais/46522942000130/2025/247,6,49466.4
+SA,21903/2024,423,423/2025,Pregão - Eletrônico,2025/249,2025/250,https://pncp.gov.br/app/editais/46522942000130/2025/249,https://pncp.gov.br/app/editais/46522942000130/2025/250,5,43104.0
+SA,14825/2024,013,013/2025,Pregão - Eletrônico,2025/303,2025/304,https://pncp.gov.br/app/editais/46522942000130/2025/303,https://pncp.gov.br/app/editais/46522942000130/2025/304,7,33171.0
+SA,21298/2024,424,424/2025,Pregão - Eletrônico,2025/252,2025/253,https://pncp.gov.br/app/editais/46522942000130/2025/252,https://pncp.gov.br/app/editais/46522942000130/2025/253,3,30027.6
+SA,1496/2025,417,417/2025,Pregão - Eletrônico,2025/229,2025/232,https://pncp.gov.br/app/editais/46522942000130/2025/229,https://pncp.gov.br/app/editais/46522942000130/2025/232,7,29349.6
+SA,1498/2025,429,429/2025,Pregão - Eletrônico,2025/263,2025/267,https://pncp.gov.br/app/editais/46522942000130/2025/263,https://pncp.gov.br/app/editais/46522942000130/2025/267,4,24599.88
+SA,21902/2024,431,431/2025,Pregão - Eletrônico,2025/270,2025/271,https://pncp.gov.br/app/editais/46522942000130/2025/270,https://pncp.gov.br/app/editais/46522942000130/2025/271,4,23119.2
+SA,15608/2024,408,408/2025,Pregão - Eletrônico,2025/206,2025/208,https://pncp.gov.br/app/editais/46522942000130/2025/206,https://pncp.gov.br/app/editais/46522942000130/2025/208,47,22440.51
+SA,16529/2024,019,019/2025,Pregão - Eletrônico,2025/345,2025/346,https://pncp.gov.br/app/editais/46522942000130/2025/345,https://pncp.gov.br/app/editais/46522942000130/2025/346,8,21949.34
+SA,21905/2024,422,422/2025,Pregão - Eletrônico,2025/245,2025/248,https://pncp.gov.br/app/editais/46522942000130/2025/245,https://pncp.gov.br/app/editais/46522942000130/2025/248,3,19917.6
+SA,15606/2024,442,442/2025,Pregão - Eletrônico,2025/337,2025/338,https://pncp.gov.br/app/editais/46522942000130/2025/337,https://pncp.gov.br/app/editais/46522942000130/2025/338,1,9489.9
+SA,15779/2024,007,007/2025,Pregão - Eletrônico,2025/144,2025/146,https://pncp.gov.br/app/editais/46522942000130/2025/144,https://pncp.gov.br/app/editais/46522942000130/2025/146,2,6561.08

@@ -1,13 +1,13 @@
-"""End-to-end verification gate + headless Chromium screenshot renderer."""
+"""End-to-end verification gate + headless Chromium screenshot renderer (v0.2.0)."""
 from __future__ import annotations
 
 import http.server
 import json
-import os
 import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -45,9 +45,10 @@ def capture_screenshots() -> None:
 
     try:
         shots = [
-            ("desktop_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt", "1440,2200"),
-            ("mobile_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt", "390,1400"),
-            ("desktop_en.png", f"http://127.0.0.1:{port}/web/?lang=en", "1440,2200"),
+            ("desktop_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt", "1440,2400"),
+            ("desktop_pt_full.png", f"http://127.0.0.1:{port}/web/?lang=pt&collapse=1", "1440,5600"),
+            ("mobile_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt&collapse=1", "390,2400"),
+            ("desktop_en.png", f"http://127.0.0.1:{port}/web/?lang=en", "1440,2400"),
         ]
         for fname, url, win in shots:
             out = FIGURES / fname
@@ -71,22 +72,22 @@ def capture_screenshots() -> None:
 
 
 def main() -> int:
-    # 1. If local SQLite exists, verify deterministic rebuild matches committed summary.json
+    # 1. Non-destructive determinism check: rebuild into temp dir and compare to committed results/
     db_path = ROOT / "data" / "abc_procurement.sqlite"
-    before = (ROOT / "results" / "summary.json").read_text(encoding="utf-8")
+    committed = json.loads((ROOT / "results" / "summary.json").read_text(encoding="utf-8"))
     if db_path.exists():
         from src.benchmark import run_benchmark
-        run_benchmark(db_path)
-        after = (ROOT / "results" / "summary.json").read_text(encoding="utf-8")
-        assert json.loads(before) == json.loads(after), "Non-deterministic summary.json rebuild!"
-        print("[DETERMINISM OK] Rebuilt summary.json bit-identical to committed snapshot")
+        with tempfile.TemporaryDirectory() as tmp:
+            rebuilt = run_benchmark(db_path=db_path, results_dir=Path(tmp), web_dir=None)
+        assert committed == rebuilt, "Non-deterministic rebuild! Run `uv run python -m src.benchmark` to refresh results/."
+        print("[DETERMINISM OK] Temp-dir rebuild matches committed summary.json bit-identically")
 
     # 2. Run pytest suite
     r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=ROOT)
     if r.returncode != 0:
         return r.returncode
 
-    # 3. Render & verify desktop/mobile screenshots
+    # 3. Render & verify desktop/mobile screenshots (including lower city/TCESP/traps tables)
     capture_screenshots()
     print("[VERIFY PIPELINE] ALL CHECKS PASSED")
     return 0

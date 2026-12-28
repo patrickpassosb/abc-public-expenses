@@ -1,8 +1,8 @@
 city_code,city_name,total_valid_bids,duplicate_bids_removed,duplicate_pct,duplicate_tenders,duplicated_value_brl,clean_bids_retained
-SA,Santo André,2765,594,21.48,52,237698192.98,2171
+SA,Santo André,2765,635,22.97,52,133424912.46,2130
 SBC,São Bernardo do Campo,1108,0,0.0,0,0.0,1108
 SCS,São Caetano do Sul,1540,0,0.0,0,0.0,1540
-DIA,Diadema,1668,1,0.06,1,31025.0,1667
+DIA,Diadema,1668,0,0.0,0,0.0,1668
 MAU,Mauá,1600,0,0.0,0,0.0,1600
 RPI,Ribeirão Pires,1976,0,0.0,0,0.0,1976
-RGS,Rio Grande da Serra,2116,1,0.05,1,119470.0,2115
+RGS,Rio Grande da Serra,2116,0,0.0,0,0.0,2116
