@@ -38,9 +38,10 @@ body {
 /* Top bar */
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 18px;
 }
 
@@ -53,8 +54,9 @@ body {
 }
 
 .topbar-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -85,19 +87,31 @@ body {
 }
 
 .gh-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--ink);
   text-decoration: none;
-  padding: 6px 12px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--paper);
+  white-space: nowrap;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.gh-link svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
 }
 
 .gh-link:hover {
-  color: var(--ink);
-  border-color: #94a3b8;
+  color: var(--teal-dark);
+  border-color: var(--teal);
+  background: #f3fbfa;
 }
 
 /* Hero */
@@ -725,6 +739,75 @@ td {
 
 .pill-good { color: var(--teal-dark); font-weight: 700; }
 .pill-bad { color: var(--red); font-weight: 700; }
+
+/* Open Code & Documentation Strip */
+.open-box {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 15px 18px;
+  margin-bottom: 12px;
+}
+
+.open-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.open-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.open-sub {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.open-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.open-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--teal-dark);
+  background: var(--teal-bg);
+  border: 1px solid #b7dfd9;
+  border-radius: 8px;
+  padding: 6px 10px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.open-chip:hover {
+  background: #d6efec;
+  border-color: var(--teal);
+}
+
+.open-chip.primary {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+.open-chip.primary:hover {
+  background: #1e293b;
+  border-color: #1e293b;
+}
 
 /* Collapsed Technical Drawer */
 details.tech-drawer {

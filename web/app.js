@@ -69,6 +69,9 @@
     return lang === "pt"
       ? {
           brand: "Grande ABC · Compras Públicas",
+          gh_top: "Código e dados (GitHub) ↗",
+          open_title: "Código, dados e recibos 100% públicos (GitHub)",
+          open_sub: "Todo o código em Python, filtros PNCP/TCESP, testes e planilhas verificadas são abertos para auditoria e reprodução.",
           hero_title: `As 7 cidades do ABC pagam até ${fmtDec(t.max_verified_ratio, 0)}× diferente pelo mesmo remédio — e podem economizar milhões gastando R$ 0.`,
           hero_sub: `Comparamos recibos oficiais já publicados pelas 7 prefeituras (2025–2026). Sem acusar fraude: toda cidade compra bem em uns itens e paga caro em outros.`,
           roi_title: "Quanto cada cidade economiza",
@@ -106,6 +109,9 @@
         }
       : {
           brand: "Grande ABC · Public Expenses",
+          gh_top: "Code & data (GitHub) ↗",
+          open_title: "100% open code, data & receipts (GitHub)",
+          open_sub: "Every Python script, PNCP/TCESP cleaning rule, test suite, and verified CSV is public for audit and replication.",
           hero_title: `Neighboring ABC cities pay up to ${fmtDec(t.max_verified_ratio, 0)}× different prices for the exact same medicine — and can save millions at R$ 0 cost.`,
           hero_sub: `Built from official signed purchase receipts already published by all 7 city halls (2025–2026). No fraud accusations: every city gets bargains on some items and overpays on others.`,
           roi_title: "How much each city saves",
@@ -487,6 +493,31 @@
       .join("");
   }
 
+  function renderOpenBox(dict) {
+    const links =
+      lang === "pt"
+        ? [
+            { primary: true, label: "Código no GitHub ↗", url: "https://github.com/patrickpassosb/abc-public-expenses" },
+            { label: "Fontes (PNCP + TCESP) ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/blob/main/docs/SOURCES.md" },
+            { label: "Planilhas verificadas (CSV) ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/tree/main/results" },
+            { label: "Protocolo metodológico ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/blob/main/RESEARCH_CHARTER.md" },
+          ]
+        : [
+            { primary: true, label: "View code on GitHub ↗", url: "https://github.com/patrickpassosb/abc-public-expenses" },
+            { label: "Sources (PNCP + TCESP) ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/blob/main/docs/SOURCES.md" },
+            { label: "Verified spreadsheets (CSV) ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/tree/main/results" },
+            { label: "Research charter ↗", url: "https://github.com/patrickpassosb/abc-public-expenses/blob/main/RESEARCH_CHARTER.md" },
+          ];
+    document.getElementById("open-box").innerHTML = `
+      <div class="open-head">
+        <div class="open-title">${esc(dict.open_title)}</div>
+        <div class="open-sub">${esc(dict.open_sub)}</div>
+      </div>
+      <div class="open-links">
+        ${links.map((l) => `<a class="open-chip${l.primary ? " primary" : ""}" href="${l.url}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join("")}
+      </div>`;
+  }
+
   function applyLang(nextLang) {
     lang = nextLang;
     document.documentElement.lang = lang === "pt" ? "pt-BR" : "en";
@@ -501,6 +532,7 @@
     renderSummary();
     renderCityROI();
     renderBaskets();
+    renderOpenBox(dict);
     renderTechnical();
   }
 
