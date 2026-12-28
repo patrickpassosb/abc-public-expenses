@@ -1,0 +1,8 @@
+city_code,city_name,baskets_present,baskets_cheapest,baskets_highest,baskets_above_median,contracted_brl,gap_vs_median_brl,gap_vs_best_brl,price_index_vs_median
+SBC,São Bernardo do Campo,14,5,3,4,5927004.0,1186935.0,1965363.0,0.999
+SA,Santo André,29,9,7,13,16660885.56,953429.69,2458258.88,1.03
+DIA,Diadema,6,0,3,3,5393240.0,572086.76,1525082.98,1.105
+RPI,Ribeirão Pires,32,9,13,14,4239720.0,328492.06,653748.0,1.037
+SCS,São Caetano do Sul,5,0,2,2,6203082.52,301149.88,555400.32,1.08
+MAU,Mauá,30,12,4,8,4312164.3,153887.9,444762.0,0.94
+RGS,Rio Grande da Serra,22,5,8,10,1583541.8,104707.46,224912.8,1.072

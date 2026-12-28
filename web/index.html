@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grande ABC — Comparador Aberto de Compras Públicas (PNCP + TCESP)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="badge">Apache-2.0 · Open Civic Audit</span>
+        <span class="brand-name" data-i18n="brand">Grande ABC · Compras Públicas</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="lang-pt" class="lang-btn active" type="button">PT-BR</button>
+        <button id="lang-en" class="lang-btn" type="button">EN</button>
+        <a class="gh-link" href="https://github.com/patrickpassosb/abc-public-expenses" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <p class="eyebrow" data-i18n="eyebrow">100% DADOS PÚBLICOS OFICIAIS (PNCP + TCESP · 2025–2026 · ZERO LAI)</p>
+      <h1 data-i18n="hero_title">Cidades vizinhas no Grande ABC pagam até 6× diferente pelo mesmo remédio ou insumo.</h1>
+      <p class="subtitle" data-i18n="hero_sub">
+        Auditoria neutra e reproduzível de 12.773 lances homologados no PNCP e R$ 40,8 bilhões em empenhos no TCESP nos 7 municípios do Grande ABC. Sem acusações de fraude — apenas matemática verificável com recibo oficial clicável para apoiar compras compartilhadas (Marketplace Grande ABC).
+      </p>
+
+      <div class="notice-box" data-i18n="epistemic_banner">
+        <strong>Nota metodológica:</strong> Valores do PNCP representam tetos homologados (incluindo Atas de Registro de Preços), não necessariamente caixa 100% gasto. Gasto efetivo municipal (TCESP Empenhado/Pago) aparece separado abaixo. Cada linha tem link direto para o edital oficial no <code>pncp.gov.br</code>.
+      </div>
+
+      <div class="kpi-grid" id="kpi-grid"></div>
+    </section>
+
+    <section class="card" id="action-section">
+      <h2 data-i18n="action_title">O que pode ser feito hoje com custo R$ 0</h2>
+      <p class="section-lead" data-i18n="action_lead">
+        A Lei 14.133/2021 (Art. 23) já autoriza prefeituras a usar preços homologados no PNCP como teto de referência. Nossos dados mostram por que isso importa:
+      </p>
+      <div class="action-grid" id="action-grid"></div>
+    </section>
+
+    <section class="card" id="baskets-section">
+      <div class="section-head">
+        <div>
+          <h2 data-i18n="baskets_title">40 itens idênticos comparados entre as 7 cidades</h2>
+          <p class="section-lead" data-i18n="baskets_lead">
+            Clique em qualquer item para ver todos os lances homologados, fornecedor, desconto no pregão e o link oficial do PNCP.
+          </p>
+        </div>
+        <div class="filter-bar">
+          <button class="filter-btn active" data-filter="all" data-i18n="f_all">Todos (40)</button>
+          <button class="filter-btn" data-filter="A_medicine" data-i18n="f_med">Remédios SUS (30)</button>
+          <button class="filter-btn" data-filter="B_supply" data-i18n="f_sup">Insumos &amp; Alimentos (10)</button>
+          <input id="search-input" type="search" placeholder="Filtrar item..." aria-label="Filtrar item" />
+        </div>
+      </div>
+      <div id="baskets-list" class="baskets-list"></div>
+    </section>
+
+    <section class="card" id="cities-section">
+      <h2 data-i18n="cities_title">Placar das 7 cidades: todas ganham em uns itens e pagam caro em outros</h2>
+      <p class="section-lead" data-i18n="cities_lead">
+        Nenhuma prefeitura compra sempre melhor — por isso o compartilhamento de preços no Consórcio ABC gera ganho para todas.
+      </p>
+      <div class="table-wrap">
+        <table id="city-table">
+          <thead>
+            <tr>
+              <th data-i18n="th_city">Cidade</th>
+              <th class="num" data-i18n="th_baskets">Cestas</th>
+              <th class="num" data-i18n="th_cheapest">Menor preço</th>
+              <th class="num" data-i18n="th_highest">Maior preço</th>
+              <th class="num" data-i18n="th_index">Índice vs. mediana</th>
+              <th class="num" data-i18n="th_spend">Homologado nas cestas</th>
+              <th class="num" data-i18n="th_gap_med">Acima da mediana</th>
+              <th class="num" data-i18n="th_gap_best">Acima do menor</th>
+            </tr>
+          </thead>
+          <tbody id="city-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3 class="subhead" data-i18n="tcesp_title">Contexto fiscal real — TCESP (Empenhado e Pago, 2025 completo + 2026 jan–out)</h3>
+      <div class="table-wrap">
+        <table id="tcesp-table">
+          <thead>
+            <tr>
+              <th data-i18n="th_city">Cidade</th>
+              <th class="num" data-i18n="th_pop">Pop. (Censo 2022)</th>
+              <th class="num" data-i18n="th_emp25">Empenhado 2025</th>
+              <th class="num" data-i18n="th_pag25">Pago 2025</th>
+              <th class="num" data-i18n="th_pc25">Empenhado/hab 2025</th>
+              <th class="num" data-i18n="th_emp26">Empenhado 2026 (10m)</th>
+              <th class="num" data-i18n="th_dups">Duplicatas PNCP removidas</th>
+            </tr>
+          </thead>
+          <tbody id="tcesp-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="traps-section">
+      <h2 data-i18n="traps_title">5 armadilhas de dados que filtramos (e que enganam robôs ingênuos)</h2>
+      <p class="section-lead" data-i18n="traps_lead">
+        Publicar erro de unidade ou duplicata destrói credibilidade. Abaixo estão os 5 falsos positivos reais que encontramos nos dados brutos do PNCP e corrigimos ou excluímos antes dos cálculos.
+      </p>
+      <div id="traps-grid" class="traps-grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p data-i18n="footer_text">
+        Código aberto Apache-2.0 · Fontes oficiais: PNCP (pncp.gov.br) e TCESP (transparencia.tce.sp.gov.br) · Sem financiamento governamental ou partidário · Reproduza tudo localmente com <code>uv run python -m src.benchmark</code>.
+      </p>
+    </div>
+  </footer>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

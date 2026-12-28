@@ -1,0 +1,18 @@
+[project]
+name = "abc-public-expenses"
+version = "0.1.0"
+description = "Reproducible, zero-LAI public procurement and municipal spending price-dispersion audit for the 7 Grande ABC municipalities (São Paulo, Brazil)."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
