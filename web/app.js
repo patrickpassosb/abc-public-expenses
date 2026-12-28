@@ -212,7 +212,7 @@
             {
               tag: "Passo 1 · Custo R$ 0",
               title: "Checar a mediana do ABC antes de publicar o edital",
-              body: `Nos ${ps.discount_valid_bids_n} lances com estimativa pré-pregão válida (excluindo ${ps.estimate_overwritten_bids_excluded} itens em que o ERP sobrescreveu a estimativa após a homologação), o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.above_median_low_disc_bids ?? ps.above_median_low_discount_bids} lances fecharam acima da mediana com menos de 10% de desconto (ex.: Enalapril 20 mg em SA: teto R$ 0,22 → R$ 0,21 vs. R$ 0,035 em SBC).`,
+              body: `Nos ${ps.discount_valid_bids_n} lances com estimativa pré-pregão válida (excluindo ${ps.estimate_overwritten_bids_excluded} itens em que o ERP sobrescreveu a estimativa após a homologação), o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.above_median_low_discount_bids} lances fecharam acima da mediana com menos de 10% de desconto (ex.: Enalapril 20 mg em SA: teto R$ 0,22 → R$ 0,21 vs. R$ 0,035 em SBC).`,
             },
             {
               tag: "Passo 2 · Marketplace Grande ABC",
