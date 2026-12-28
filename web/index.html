@@ -3,108 +3,105 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Grande ABC — Comparador Aberto de Compras Públicas (PNCP + TCESP)</title>
+  <title>Grande ABC — Comparador Aberto de Compras Públicas</title>
+  <meta name="description" content="As 7 cidades do Grande ABC pagam até 6x diferente pelo mesmo remédio ou insumo — dados 100% oficiais com recibo clicável." />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <span class="badge">Apache-2.0 · Open Civic Audit</span>
-        <span class="brand-name" data-i18n="brand">Grande ABC · Compras Públicas</span>
-      </div>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand" data-i18n="brand">Grande ABC · Compras Públicas</div>
       <div class="topbar-actions">
-        <button id="lang-pt" class="lang-btn active" type="button">PT-BR</button>
-        <button id="lang-en" class="lang-btn" type="button">EN</button>
+        <div class="lang-switch" role="group" aria-label="Idioma / Language">
+          <button id="lang-pt" class="lang-btn active" type="button">PT-BR</button>
+          <button id="lang-en" class="lang-btn" type="button">EN</button>
+        </div>
         <a class="gh-link" href="https://github.com/patrickpassosb/abc-public-expenses" target="_blank" rel="noopener">GitHub</a>
       </div>
-    </div>
-  </header>
+    </header>
 
-  <main class="container">
     <section class="hero">
-      <p class="eyebrow" data-i18n="eyebrow">100% DADOS PÚBLICOS OFICIAIS (PNCP + TCESP · 2025–2026 · ZERO LAI)</p>
       <h1 data-i18n="hero_title"></h1>
-      <p class="subtitle" data-i18n="hero_sub"></p>
-      <div class="notice-box" data-i18n="epistemic_banner"></div>
-      <div class="kpi-grid" id="kpi-grid"></div>
+      <p class="lead" data-i18n="hero_sub"></p>
     </section>
 
-    <section class="card" id="action-section">
-      <h2 data-i18n="action_title"></h2>
-      <p class="section-lead" data-i18n="action_lead"></p>
-      <div class="action-grid" id="action-grid"></div>
+    <section class="summary-grid">
+      <div class="sum-card primary" id="roi-card"></div>
+      <div class="sum-card" id="examples-card"></div>
     </section>
 
-    <section class="card" id="baskets-section">
-      <div class="section-head">
+    <div class="it-strip" id="it-strip"></div>
+
+    <section class="explorer" id="baskets-section">
+      <div class="exp-head">
         <div>
           <h2 data-i18n="baskets_title"></h2>
-          <p class="section-lead" data-i18n="baskets_lead"></p>
+          <p class="sec-sub" data-i18n="baskets_lead"></p>
         </div>
         <div class="filter-bar">
-          <button class="filter-btn active" data-filter="all" data-i18n="f_all"></button>
-          <button class="filter-btn" data-filter="A_medicine" data-i18n="f_med"></button>
-          <button class="filter-btn" data-filter="B_supply" data-i18n="f_sup"></button>
-          <input id="search-input" type="search" placeholder="" aria-label="Filter items" />
+          <button class="filter-btn active" data-filter="all" data-i18n="f_all" type="button"></button>
+          <button class="filter-btn" data-filter="A_medicine" data-i18n="f_med" type="button"></button>
+          <button class="filter-btn" data-filter="B_supply" data-i18n="f_sup" type="button"></button>
+          <input id="search-input" type="search" placeholder="" aria-label="Filtrar itens" />
         </div>
       </div>
       <div id="baskets-list" class="baskets-list"></div>
     </section>
 
-    <section class="card" id="cities-section">
-      <h2 data-i18n="cities_title"></h2>
-      <p class="section-lead" data-i18n="cities_lead"></p>
-      <div class="info-note" data-i18n="coverage_note"></div>
-      <div class="table-wrap">
-        <table id="city-table">
-          <thead>
-            <tr>
-              <th data-i18n="th_city"></th>
-              <th class="num" data-i18n="th_baskets"></th>
-              <th class="num" data-i18n="th_cheapest"></th>
-              <th class="num" data-i18n="th_highest"></th>
-              <th class="num" data-i18n="th_index"></th>
-              <th class="num" data-i18n="th_spend"></th>
-              <th class="num" data-i18n="th_gap_med"></th>
-              <th class="num" data-i18n="th_gap_best"></th>
-            </tr>
-          </thead>
-          <tbody id="city-tbody"></tbody>
-        </table>
+    <details class="tech-drawer" id="tech-drawer">
+      <summary data-i18n="tech_summary"></summary>
+      <div class="tech-body">
+        <div class="method-note" data-i18n="epistemic_banner"></div>
+
+        <h3 data-i18n="cities_title"></h3>
+        <p class="tech-sub" data-i18n="cities_lead"></p>
+        <div class="info-note" data-i18n="coverage_note"></div>
+        <div class="table-wrap">
+          <table id="city-table">
+            <thead>
+              <tr>
+                <th data-i18n="th_city"></th>
+                <th class="num" data-i18n="th_baskets"></th>
+                <th class="num" data-i18n="th_cheapest"></th>
+                <th class="num" data-i18n="th_highest"></th>
+                <th class="num" data-i18n="th_index"></th>
+                <th class="num" data-i18n="th_spend"></th>
+                <th class="num" data-i18n="th_gap_med"></th>
+                <th class="num" data-i18n="th_gap_best"></th>
+              </tr>
+            </thead>
+            <tbody id="city-tbody"></tbody>
+          </table>
+        </div>
+
+        <h3 data-i18n="tcesp_title"></h3>
+        <div class="table-wrap">
+          <table id="tcesp-table">
+            <thead>
+              <tr>
+                <th data-i18n="th_city"></th>
+                <th class="num" data-i18n="th_pop"></th>
+                <th class="num" data-i18n="th_emp25"></th>
+                <th class="num" data-i18n="th_liq25"></th>
+                <th class="num" data-i18n="th_pag25"></th>
+                <th class="num" data-i18n="th_emp26"></th>
+                <th class="num" data-i18n="th_dups"></th>
+              </tr>
+            </thead>
+            <tbody id="tcesp-tbody"></tbody>
+          </table>
+        </div>
+
+        <h3 data-i18n="traps_title"></h3>
+        <p class="tech-sub" data-i18n="traps_lead"></p>
+        <div id="traps-grid" class="traps-grid"></div>
       </div>
+    </details>
 
-      <h3 class="subhead" data-i18n="tcesp_title"></h3>
-      <div class="table-wrap">
-        <table id="tcesp-table">
-          <thead>
-            <tr>
-              <th data-i18n="th_city"></th>
-              <th class="num" data-i18n="th_pop"></th>
-              <th class="num" data-i18n="th_emp25"></th>
-              <th class="num" data-i18n="th_liq25"></th>
-              <th class="num" data-i18n="th_pag25"></th>
-              <th class="num" data-i18n="th_emp26"></th>
-              <th class="num" data-i18n="th_dups"></th>
-            </tr>
-          </thead>
-          <tbody id="tcesp-tbody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="card" id="traps-section">
-      <h2 data-i18n="traps_title"></h2>
-      <p class="section-lead" data-i18n="traps_lead"></p>
-      <div id="traps-grid" class="traps-grid"></div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <div class="container">
+    <footer class="footer">
       <p data-i18n="footer_text"></p>
-    </div>
-  </footer>
+    </footer>
+  </div>
 
   <script src="data.js"></script>
   <script src="app.js"></script>

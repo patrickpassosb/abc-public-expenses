@@ -6,9 +6,7 @@
   let lang = params.get("lang") === "en" ? "en" : "pt";
   let activeFilter = "all";
   let searchQuery = "";
-  const openBaskets = params.get("collapse") === "1"
-    ? new Set()
-    : new Set([D.baskets[0]?.basket_id, D.baskets[1]?.basket_id].filter(Boolean));
+  const openBaskets = new Set();
 
   const fmtDec = (n, digits = 2) =>
     Number(n || 0).toLocaleString(lang === "pt" ? "pt-BR" : "en-US", {
@@ -18,14 +16,12 @@
 
   const fmtInt = (n) => Number(n || 0).toLocaleString(lang === "pt" ? "pt-BR" : "en-US");
 
-  const fmtBRL = (v, digits = 0) => "R$ " + fmtDec(v, digits);
-
   const fmtCompactBRL = (v) => {
     const n = Number(v || 0);
     if (n >= 1e9) return `R$ ${fmtDec(n / 1e9, 2)}${lang === "pt" ? " bi" : "B"}`;
     if (n >= 1e6) return `R$ ${fmtDec(n / 1e6, 2)}${lang === "pt" ? " mi" : "M"}`;
-    if (n >= 1e3) return `R$ ${fmtDec(n / 1e3, 1)}k`;
-    return fmtBRL(n, 0);
+    if (n >= 1e3) return `R$ ${fmtDec(n / 1e3, 1)}${lang === "pt" ? " mil" : "k"}`;
+    return "R$ " + fmtDec(n, 0);
   };
 
   const fmtPrice = (v) => {
@@ -40,6 +36,29 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
 
+  const CITY_SHORT = {
+    SA: "Santo André",
+    SBC: "São Bernardo",
+    SCS: "São Caetano",
+    DIA: "Diadema",
+    MAU: "Mauá",
+    RPI: "Ribeirão Pires",
+    RGS: "R. Grande Serra",
+  };
+
+  const PLAIN_NAMES = {
+    pt: {
+      "Sinvastatina 20MG (comprimido/cápsula)": "Remédio de colesterol (Sinvastatina 20 mg)",
+      "Enalapril 20MG (comprimido/cápsula)": "Remédio de pressão (Enalapril 20 mg)",
+      "Álcool Etílico 70% Líquido (frasco 1 L)": "Álcool 70% líquido (1 litro)",
+    },
+    en: {
+      "Sinvastatina 20MG (tablet/capsule)": "Cholesterol pill (Simvastatin 20 mg)",
+      "Enalapril 20MG (tablet/capsule)": "Blood-pressure pill (Enalapril 20 mg)",
+      "70% Liquid Ethyl Alcohol (1 L bottle)": "70% rubbing alcohol (1 L bottle)",
+    },
+  };
+
   function getStrings() {
     const t = D.totals;
     const st = D.ingest_stats;
@@ -49,210 +68,159 @@
     return lang === "pt"
       ? {
           brand: "Grande ABC · Compras Públicas",
-          eyebrow: "100% DADOS PÚBLICOS OFICIAIS (PNCP + TCESP · 2025–2026 · ZERO LAI)",
-          hero_title: `Cidades vizinhas no Grande ABC pagam até ${fmtDec(t.max_verified_ratio, 1)}× diferente pelo mesmo remédio ou insumo.`,
-          hero_sub: `Auditoria neutra e reproduzível de ${fmtInt(st.winning_bid_rows_dedup)} lances homologados deduplicados no PNCP (${fmtInt(st.winning_bid_rows_raw)} brutos) e ${fmtCompactBRL(tcespNetAll)} em empenhos líquidos no TCESP nos 7 municípios do Grande ABC. Sem acusações de fraude — apenas matemática verificável com recibo oficial clicável para apoiar compras compartilhadas (Marketplace Grande ABC).`,
-          epistemic_banner: `<strong>Nota metodológica:</strong> Valores do PNCP são tetos homologados (${fmtDec(ps.srp_spend_share_pct, 1)}% do valor nas cestas é Ata de Registro de Preços / SRP), não necessariamente caixa 100% gasto. Execução fiscal real do TCESP (Empenhado Líquido, Liquidado e Pago) aparece separada abaixo. Cada lance tem link direto para o edital oficial no <code>pncp.gov.br</code>.`,
-          action_title: "O que pode ser feito hoje com custo R$ 0",
-          action_lead:
-            "A Lei 14.133/2021 (Art. 23) já autoriza prefeituras a usar preços homologados no PNCP de cidades vizinhas como referência antes de abrir o pregão:",
-          baskets_title: `${t.baskets_count} itens idênticos comparados em pregões competitivos`,
-          baskets_lead:
-            "Clique em qualquer item para ver todos os lances homologados, fornecedor, desconto no pregão e o link oficial do PNCP.",
+          hero_title: `As 7 cidades do ABC pagam até ${fmtDec(t.max_verified_ratio, 0)}× diferente pelo mesmo remédio — e podem economizar milhões gastando R$ 0.`,
+          hero_sub: `Comparamos recibos oficiais já publicados pelas 7 prefeituras (2025–2026). Sem acusar fraude: toda cidade compra bem em uns itens e paga caro em outros.`,
+          baskets_title: `Compare os ${t.baskets_count} itens idênticos`,
+          baskets_lead: `Clique em qualquer linha para ver cada cidade, fornecedor e abrir o recibo oficial no portal do governo.`,
           f_all: `Todos (${t.baskets_count})`,
-          f_med: `Remédios SUS (${t.tier_a_medicines_count})`,
-          f_sup: `Insumos & Alimentos (${t.tier_b_supplies_count})`,
-          cities_title: "Placar das 7 cidades: todas ganham em uns itens e pagam caro em outros",
-          cities_lead:
-            "Nenhuma prefeitura compra sempre melhor — por isso o compartilhamento de preços no Consórcio ABC gera ganho para todas.",
-          coverage_note:
-            "<strong>Nota de cobertura por CNPJ:</strong> Esta auditoria consulta o CNPJ principal de cada Prefeitura no PNCP. <strong>Diadema</strong> e <strong>São Caetano do Sul</strong> compram a maior parte dos medicamentos via entidades separadas (ex.: Fundação do ABC — maior recebedora externa de SBC e SCS no TCESP), portanto aparecem apenas em cestas de insumos/alimentos. Os valores de dispersão são calculados por lote homologado (incluindo cotas reservadas ME/EPP da LC 123/2006).",
-          tcesp_title: "Contexto fiscal real — TCESP (2025 completo + 2026 jan–out, empenho líquido = empenhado + reforço − anulação)",
-          traps_title: "5 armadilhas de dados que filtramos (e que enganam robôs ingênuos)",
-          traps_lead:
-            "Publicar erro de unidade, modalidade ou duplicata destrói credibilidade. Abaixo estão os 5 falsos positivos reais que encontramos no PNCP bruto e corrigimos ou excluímos antes dos cálculos.",
-          footer_text:
-            "Código aberto Apache-2.0 · Fontes oficiais: PNCP (pncp.gov.br) e TCESP (transparencia.tce.sp.gov.br) · Pesquisa cívica independente · Reproduza tudo localmente com <code>uv run python -m src.benchmark</code>.",
+          f_med: `Remédios (${t.tier_a_medicines_count})`,
+          f_sup: `Insumos (${t.tier_b_supplies_count})`,
+          search_ph: "Buscar item (ex.: Enalapril, Álcool)...",
+          tech_summary: "Ver nota técnica completa, placar das 7 cidades, TCESP e metodologia",
+          epistemic_banner: `<strong>Nota técnica completa (v0.2.1):</strong> Analisamos ${fmtInt(st.winning_bid_rows_dedup)} lances homologados deduplicados no PNCP (${fmtInt(st.winning_bid_rows_raw)} brutos) e ${fmtCompactBRL(tcespNetAll)} em empenhos líquidos no TCESP. Valores do PNCP são tetos registrados (${fmtDec(ps.srp_spend_share_pct, 1)}% em Ata de Registro de Preços / SRP), não necessariamente caixa 100% gasto; ${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% da dispersão vem de cotas reservadas ME/EPP da LC 123/2006. Nos ${ps.discount_valid_bids_n} lances com estimativa pré-pregão válida (excluindo ${ps.estimate_overwritten_bids_excluded} itens em que o ERP de SBC sobrescreveu a estimativa após a homologação), o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.above_median_low_discount_bids} fecharam acima da mediana com &lt;10% de desconto.`,
+          cities_title: "Placar das 7 cidades",
+          cities_lead: "Nenhuma prefeitura compra sempre melhor — por isso consultar o preço vizinho ajuda todas.",
+          coverage_note: "<strong>Cobertura por CNPJ:</strong> Consulta ao CNPJ principal de cada Prefeitura no PNCP. Diadema e São Caetano compram a maior parte dos medicamentos via entidades separadas (ex.: Fundação do ABC), aparecendo aqui apenas em insumos/alimentos.",
+          tcesp_title: "Execução fiscal real no TCESP (2025 completo + 2026 jan–out)",
+          traps_title: "5 erros de dados públicos que filtramos antes do cálculo",
+          traps_lead: "Falsos positivos reais encontrados no portal bruto e corrigidos ou removidos para evitar números inflados.",
+          footer_text: "Código aberto (Apache-2.0) · Dados oficiais PNCP (pncp.gov.br) e TCESP · Reproduzível com <code>uv run python -m src.benchmark</code>.",
           th_city: "Cidade",
-          th_baskets: "Cestas (Rem./Ins.)",
+          th_baskets: "Itens (Rem./Ins.)",
           th_cheapest: "Menor preço",
           th_highest: "Maior preço",
-          th_index: "Índice vs. mediana",
-          th_spend: "Homologado",
-          th_gap_med: "Acima da mediana",
+          th_index: "Índice vs. média",
+          th_spend: "Registrado",
+          th_gap_med: "Acima da média",
           th_gap_best: "Acima do menor",
-          th_pop: "Pop. (Censo 2022)",
+          th_pop: "Pop. (2022)",
           th_emp25: "Emp. líq. 2025",
           th_liq25: "Liquidado 2025",
           th_pag25: "Pago 2025",
-          th_emp26: "Emp. líq. 2026 (10m)",
-          th_dups: "Duplicatas PNCP removidas",
-          search_ph: "Filtrar item (ex.: Enalapril, Álcool)...",
+          th_emp26: "Emp. líq. 2026",
+          th_dups: "Duplicatas PNCP",
         }
       : {
           brand: "Grande ABC · Public Expenses",
-          eyebrow: "100% OFFICIAL PUBLIC DATA (PNCP + TCESP · 2025–2026 · ZERO FOIA WAIT)",
-          hero_title: `Neighboring cities in Grande ABC pay up to ${fmtDec(t.max_verified_ratio, 1)}× different unit prices for the exact same medicine or supply.`,
-          hero_sub: `Neutral, reproducible audit of ${fmtInt(st.winning_bid_rows_dedup)} deduplicated PNCP winning bids (${fmtInt(st.winning_bid_rows_raw)} raw) and ${fmtCompactBRL(tcespNetAll)} in net TCESP municipal commitments across all 7 Grande ABC cities. No fraud accusations — verifiable unit-matched math with official PNCP receipts built to support shared regional purchasing (Marketplace Grande ABC).`,
-          epistemic_banner: `<strong>Method note:</strong> PNCP amounts are contracted ceilings (${fmtDec(ps.srp_spend_share_pct, 1)}% of basket value is Ata de Registro de Preços / SRP), not guaranteed cash outflow. Actual TCESP fiscal execution (Net Committed, Liquidated, Paid) is reported separately below. Every bid links directly to its official <code>pncp.gov.br</code> receipt.`,
-          action_title: "What cities can do today at R$ 0 cost",
-          action_lead:
-            "Brazil's Procurement Law 14.133/2021 (Art. 23) already allows cities to benchmark tender reference prices against neighboring cities' PNCP winning bids before opening an auction:",
-          baskets_title: `${t.baskets_count} identical items compared across competitive auctions`,
-          baskets_lead:
-            "Click any item to inspect every winning bid, winning supplier, auction discount, and clickable official PNCP receipt.",
+          hero_title: `Neighboring ABC cities pay up to ${fmtDec(t.max_verified_ratio, 0)}× different prices for the exact same medicine — and can save millions at R$ 0 cost.`,
+          hero_sub: `Built from official signed purchase receipts already published by all 7 city halls (2025–2026). No fraud accusations: every city gets bargains on some items and overpays on others.`,
+          baskets_title: `Compare all ${t.baskets_count} identical items`,
+          baskets_lead: `Click any row to see each city's price, winning supplier, and open the official government receipt.`,
           f_all: `All (${t.baskets_count})`,
-          f_med: `SUS Medicines (${t.tier_a_medicines_count})`,
-          f_sup: `Supplies & Food (${t.tier_b_supplies_count})`,
-          cities_title: "7-city scorecard: every city wins on some items and overpays on others",
-          cities_lead:
-            "No single city gets the best price on everything — making regional price benchmarking via Consórcio ABC positive-sum for all 7 mayors.",
-          coverage_note:
-            "<strong>CNPJ coverage note:</strong> This audit queries each City Hall's main municipal CNPJ on PNCP. <strong>Diadema</strong> and <strong>São Caetano do Sul</strong> procure most bulk medicines via separate entities (e.g., Fundação do ABC — top external payee in SBC and SCS on TCESP), so they appear only in supply/food baskets here. Dispersion gaps are summed per winning lot (including statutory LC 123/2006 ME/EPP reserved quotas).",
-          tcesp_title: "Fiscal context — TCESP actual municipal execution (2025 full year + 2026 Jan–Oct; net committed = committed + additions − cancellations)",
-          traps_title: "5 data traps we caught and excluded (that fool naïve scrapers)",
-          traps_lead:
-            "Publishing a unit-conversion bug, modality mismatch, or duplicate upload destroys credibility. Here are the 5 real false positives we caught in raw PNCP feeds and fixed or excluded before computing totals.",
-          footer_text:
-            "Apache-2.0 open source · Official sources: PNCP (pncp.gov.br) & TCESP (transparencia.tce.sp.gov.br) · Independent civic research · Reproduce locally with <code>uv run python -m src.benchmark</code>.",
+          f_med: `Medicines (${t.tier_a_medicines_count})`,
+          f_sup: `Supplies (${t.tier_b_supplies_count})`,
+          search_ph: "Search item (e.g., Enalapril, Alcohol)...",
+          tech_summary: "View full technical audit, 7-city scorecard, TCESP fiscal table & methodology",
+          epistemic_banner: `<strong>Full technical note (v0.2.1):</strong> Analyzed ${fmtInt(st.winning_bid_rows_dedup)} deduplicated PNCP winning bids (${fmtInt(st.winning_bid_rows_raw)} raw) and ${fmtCompactBRL(tcespNetAll)} in net TCESP commitments. PNCP figures are registered ceilings (${fmtDec(ps.srp_spend_share_pct, 1)}% price-registration Atas / SRP), not guaranteed 100% cash outflow; ${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% of the above-median gap reflects statutory LC 123/2006 small-business reserved quotas. Across ${ps.discount_valid_bids_n} bids with clean pre-auction estimates (excluding ${ps.estimate_overwritten_bids_excluded} SBC bids whose ERP overwrote estimates post-award), median auction discount was ${fmtDec(ps.pregao_median_discount_pct, 1)}%, yet ${ps.above_median_low_discount_bids} closed above the regional median with &lt;10% discount.`,
+          cities_title: "7-city scorecard",
+          cities_lead: "No single city wins on everything — making regional price-checking positive-sum for all 7 mayors.",
+          coverage_note: "<strong>CNPJ coverage note:</strong> Queries each City Hall's main municipal CNPJ on PNCP. Diadema and São Caetano procure most bulk medicines through separate entities (e.g., Fundação do ABC), so they appear only in supply/food items here.",
+          tcesp_title: "Actual fiscal execution on TCESP (full 2025 + Jan–Oct 2026)",
+          traps_title: "5 raw public-data traps caught and excluded",
+          traps_lead: "Real false positives caught in raw government feeds and fixed or removed before computing totals.",
+          footer_text: "Open source (Apache-2.0) · Official PNCP (pncp.gov.br) & TCESP data · Reproduce locally with <code>uv run python -m src.benchmark</code>.",
           th_city: "City",
-          th_baskets: "Baskets (Med/Sup)",
-          th_cheapest: "Lowest price",
-          th_highest: "Highest price",
+          th_baskets: "Items (Med/Sup)",
+          th_cheapest: "Cheapest",
+          th_highest: "Priciest",
           th_index: "Index vs. median",
           th_spend: "Contracted",
           th_gap_med: "Above median",
           th_gap_best: "Above best",
-          th_pop: "Pop. (2022 Census)",
+          th_pop: "Pop. (2022)",
           th_emp25: "Net Comm. 2025",
           th_liq25: "Liquidated 2025",
           th_pag25: "Paid 2025",
-          th_emp26: "Net Comm. 2026 (10m)",
-          th_dups: "PNCP duplicates removed",
-          search_ph: "Filter item (e.g., Enalapril, Alcohol)...",
+          th_emp26: "Net Comm. 2026",
+          th_dups: "PNCP duplicates",
         };
   }
 
-  function renderKPIs() {
+  function renderSummary() {
     const t = D.totals;
-    const saDup = D.duplicate_audit.find((x) => x.city_code === "SA");
-    const widest = D.baskets.reduce((a, b) => (b.max_to_min_ratio > a.max_to_min_ratio ? b : a), D.baskets[0]);
-
-    const cards =
-      lang === "pt"
-        ? [
-            {
-              label: "Acima da mediana (conservador)",
-              value: fmtCompactBRL(t.total_gap_vs_median_brl),
-              sub: `${fmtDec(t.pct_of_basket_spend_vs_median, 1)}% de ${fmtCompactBRL(t.total_contracted_brl)} em ${t.baskets_count} itens idênticos`,
-            },
-            {
-              label: "Teto vs. menor preço vizinho",
-              value: fmtCompactBRL(t.total_gap_vs_best_brl),
-              sub: `${fmtDec(t.pct_of_basket_spend_vs_best, 1)}% se todas pagassem o menor lance da região`,
-            },
-            {
-              label: "Maior dispersão verificada",
-              value: `${fmtDec(widest.max_to_min_ratio, 1)}×`,
-              sub: `${widest.label_pt.split(" (")[0]}: ${fmtPrice(widest.min_unit_price_brl)} (${widest.min_bid_city}) vs. ${fmtPrice(widest.max_unit_price_brl)} (${widest.max_bid_city})`,
-            },
-            {
-              label: "Duplicatas PNCP confirmadas",
-              value: `${saDup ? saDup.duplicate_bids_removed : 0} itens`,
-              sub: `${fmtCompactBRL(saDup ? saDup.duplicated_value_brl : 0)} em ${saDup ? saDup.duplicate_tenders : 0} editais duplicados de Santo André (validados por processo)`,
-            },
-          ]
-        : [
-            {
-              label: "Above regional median (conservative)",
-              value: fmtCompactBRL(t.total_gap_vs_median_brl),
-              sub: `${fmtDec(t.pct_of_basket_spend_vs_median, 1)}% of ${fmtCompactBRL(t.total_contracted_brl)} across ${t.baskets_count} identical items`,
-            },
-            {
-              label: "Ceiling vs. best neighbor bid",
-              value: fmtCompactBRL(t.total_gap_vs_best_brl),
-              sub: `${fmtDec(t.pct_of_basket_spend_vs_best, 1)}% if all cities matched the lowest regional bid`,
-            },
-            {
-              label: "Widest verified price gap",
-              value: `${fmtDec(widest.max_to_min_ratio, 1)}×`,
-              sub: `${widest.label_en.split(" (")[0]}: ${fmtPrice(widest.min_unit_price_brl)} (${widest.min_bid_city}) vs. ${fmtPrice(widest.max_unit_price_brl)} (${widest.max_bid_city})`,
-            },
-            {
-              label: "Header-verified PNCP duplicates",
-              value: `${saDup ? saDup.duplicate_bids_removed : 0} items`,
-              sub: `${fmtCompactBRL(saDup ? saDup.duplicated_value_brl : 0)} across ${saDup ? saDup.duplicate_tenders : 0} duplicate Santo André tenders (verified by processo)`,
-            },
-          ];
-
-    document.getElementById("kpi-grid").innerHTML = cards
-      .map(
-        (c) => `
-      <div class="kpi-card">
-        <div class="kpi-label">${esc(c.label)}</div>
-        <div class="kpi-value">${esc(c.value)}</div>
-        <div class="kpi-sub">${esc(c.sub)}</div>
-      </div>`
-      )
-      .join("");
-  }
-
-  function renderActions() {
     const ps = D.procurement_structure;
     const saDup = D.duplicate_audit.find((x) => x.city_code === "SA");
-    const otherDups = D.duplicate_audit
-      .filter((x) => x.city_code !== "SA")
-      .reduce((acc, x) => acc + x.duplicate_tenders, 0);
-    const top5NamesPt = D.baskets.slice(0, 5).map((b) => b.label_pt.split(" (")[0]).join(", ");
-    const top5NamesEn = D.baskets.slice(0, 5).map((b) => b.label_en.split(" (")[0]).join(", ");
 
-    const items =
+    document.getElementById("roi-card").innerHTML =
       lang === "pt"
-        ? [
-            {
-              tag: "Passo 1 · Custo R$ 0",
-              title: "Checar a mediana do ABC antes de publicar o edital",
-              body: `Nos ${ps.discount_valid_bids_n} lances com estimativa pré-pregão válida (excluindo ${ps.estimate_overwritten_bids_excluded} itens em que o ERP sobrescreveu a estimativa após a homologação), o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.above_median_low_discount_bids} lances fecharam acima da mediana com menos de 10% de desconto (ex.: Enalapril 20 mg em SA: teto R$ 0,22 → R$ 0,21 vs. R$ 0,035 em SBC).`,
-            },
-            {
-              tag: "Passo 2 · Marketplace Grande ABC",
-              title: "Compra conjunta nos 5 itens de maior impacto",
-              body: `Só 5 itens (${top5NamesPt}) concentram ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) de toda a dispersão acima da mediana nas ${D.totals.baskets_count} cestas (${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% do total vem de cotas reservadas ME/EPP da LC 123/2006).`,
-            },
-            {
-              tag: "Passo 3 · Higiene de dados",
-              title: "Corrigir duplicidade do conector PNCP em Santo André",
-              body: `Validado por nº oficial de processo e compra: o conector de Santo André publicou ${saDup?.duplicate_tenders ?? 0} editais em duplicidade (${saDup?.duplicate_bids_removed ?? 0} lances / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). As outras 6 cidades somam ${otherDups} duplicatas.`,
-            },
-          ]
-        : [
-            {
-              tag: "Step 1 · R$ 0 cost",
-              title: "Check the ABC median before publishing any tender",
-              body: `Across ${ps.discount_valid_bids_n} bids with clean pre-auction estimates (excluding ${ps.estimate_overwritten_bids_excluded} items whose ERP overwrote the estimate post-award), median auction discount was ${fmtDec(ps.pregao_median_discount_pct, 1)}%, yet ${ps.above_median_low_discount_bids} bids closed above the regional median with <10% discount (e.g., SA Enalapril 20 mg: R$ 0.22 cap → R$ 0.21 vs. R$ 0.035 in SBC).`,
-            },
-            {
-              tag: "Step 2 · Marketplace Grande ABC",
-              title: "Pool regional purchasing on the top 5 items",
-              body: `Just 5 items (${top5NamesEn}) account for ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) of all above-median dispersion across ${D.totals.baskets_count} baskets (${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% of the total reflects statutory LC 123/2006 ME/EPP reserved quotas).`,
-            },
-            {
-              tag: "Step 3 · Data hygiene",
-              title: "Fix Santo André's duplicate PNCP upload connector",
-              body: `Verified via official processo & numeroCompra headers: Santo André's ERP double-posted ${saDup?.duplicate_tenders ?? 0} tenders (${saDup?.duplicate_bids_removed ?? 0} winning bids / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). The other 6 cities have ${otherDups} duplicates combined.`,
-            },
-          ];
+        ? `
+          <span class="pill solid">Custo R$ 0 · ${t.baskets_count} itens idênticos</span>
+          <div class="big-num-row">
+            <span class="big-num">${fmtCompactBRL(t.total_gap_vs_median_brl)}</span>
+            <span class="big-lbl">acima da média da região</span>
+          </div>
+          <p class="big-sub">Ou até <strong>${fmtCompactBRL(t.total_gap_vs_best_brl)}</strong> se cada cidade pagasse o menor preço já conseguido por uma vizinha (em ${fmtCompactBRL(t.total_contracted_brl)} registrados).</p>
+          <ul class="clean-bullets">
+            <li><span class="chk">✓</span><span><strong>Só 5 itens = ${fmtDec(ps.top5_gap_share_pct, 0)}% do ganho (${fmtCompactBRL(ps.top5_gap_vs_median_brl)}):</strong> 2 remédios básicos, álcool 70%, álcool em gel e luvas.</span></li>
+            <li><span class="chk">✓</span><span><strong>Já é permitido por lei hoje:</strong> basta checar o menor preço da cidade vizinha antes de comprar — ou comprar junto pelo <strong>Consórcio ABC</strong>.</span></li>
+            <li><span class="chk">✓</span><span><strong>Todas ganham:</strong> São Bernardo teve o melhor preço no remédio de pressão; Mauá no de colesterol; Santo André no café e paracetamol.</span></li>
+          </ul>`
+        : `
+          <span class="pill solid">R$ 0 cost · ${t.baskets_count} identical items</span>
+          <div class="big-num-row">
+            <span class="big-num">${fmtCompactBRL(t.total_gap_vs_median_brl)}</span>
+            <span class="big-lbl">above the regional median</span>
+          </div>
+          <p class="big-sub">Up to <strong>${fmtCompactBRL(t.total_gap_vs_best_brl)}</strong> if every city matched the lowest price already won next door (across ${fmtCompactBRL(t.total_contracted_brl)} contracted).</p>
+          <ul class="clean-bullets">
+            <li><span class="chk">✓</span><span><strong>Just 5 items = ${fmtDec(ps.top5_gap_share_pct, 0)}% of the gap (${fmtCompactBRL(ps.top5_gap_vs_median_brl)}):</strong> 2 common pills, rubbing alcohol, hand gel, and exam gloves.</span></li>
+            <li><span class="chk">✓</span><span><strong>Already legal today (R$ 0):</strong> check what the neighboring city paid before buying — or pool the top 5 items via <strong>Consórcio ABC</strong>.</span></li>
+            <li><span class="chk">✓</span><span><strong>Every city wins:</strong> São Bernardo got the cheapest blood-pressure pill; Mauá the cheapest cholesterol pill; Santo André the cheapest coffee &amp; paracetamol.</span></li>
+          </ul>`;
 
-    document.getElementById("action-grid").innerHTML = items
-      .map(
-        (a) => `
-      <div class="action-item">
-        <span class="action-num">${esc(a.tag)}</span>
-        <h3>${esc(a.title)}</h3>
-        <p>${esc(a.body)}</p>
-      </div>`
-      )
+    const top3 = D.baskets.slice(0, 3);
+    const exHtml = top3
+      .map((b) => {
+        const rawLbl = lang === "pt" ? b.label_pt : b.label_en;
+        const name = PLAIN_NAMES[lang][rawLbl] || rawLbl;
+        const minCity = CITY_SHORT[b.min_bid_city] || b.min_bid_city;
+        const maxCity = CITY_SHORT[b.max_bid_city] || b.max_bid_city;
+        const lowPct = Math.max(12, Math.round((b.min_unit_price_brl / b.max_unit_price_brl) * 100));
+        return `
+          <button class="ex-btn" type="button" data-jump="${esc(b.basket_id)}">
+            <div class="ex-top">
+              <span class="ex-name">${esc(name)}</span>
+              <span class="ex-ratio">${fmtDec(b.max_to_min_ratio, 2)}× · +${fmtCompactBRL(b.gap_vs_median_brl)}</span>
+            </div>
+            <div class="ex-bars">
+              <div class="ex-bar-line">
+                <span>${esc(minCity)}</span>
+                <div class="ex-track"><div class="ex-fill low" style="width:${lowPct}%"></div></div>
+                <span class="ex-price">${fmtPrice(b.min_unit_price_brl)}</span>
+              </div>
+              <div class="ex-bar-line">
+                <span>${esc(maxCity)}</span>
+                <div class="ex-track"><div class="ex-fill high" style="width:100%"></div></div>
+                <span class="ex-price">${fmtPrice(b.max_unit_price_brl)}</span>
+              </div>
+            </div>
+          </button>`;
+      })
       .join("");
+
+    document.getElementById("examples-card").innerHTML = `
+      <span class="pill soft">${lang === "pt" ? "3 exemplos reais (recibo oficial)" : "3 real examples (official receipts)"}</span>
+      <div class="ex-list">${exHtml}</div>
+      <p class="ex-foot">${lang === "pt" ? "Clique em qualquer exemplo para abrir o contrato oficial no portal do governo." : "Click any example to jump straight to its official government receipt below."}</p>`;
+
+    document.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-jump");
+        activeFilter = "all";
+        searchQuery = "";
+        document.getElementById("search-input").value = "";
+        document.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b.dataset.filter === "all"));
+        openBaskets.add(id);
+        renderBaskets();
+        const row = document.querySelector(`.basket-row[data-id="${CSS.escape(id)}"]`);
+        if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    });
+
+    document.getElementById("it-strip").innerHTML =
+      lang === "pt"
+        ? `<strong>Bônus técnico (Santo André):</strong> o sistema da prefeitura enviou <strong>${saDup?.duplicate_tenders ?? 0} contratos duplicados</strong> ao portal federal (${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)} contados 2×; nas outras 6 cidades foram 0). Correção simples para a equipe de TI.`
+        : `<strong>Bonus IT fix (Santo André):</strong> the city's software accidentally uploaded <strong>${saDup?.duplicate_tenders ?? 0} contracts twice</strong> to the federal portal (${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)} double-counted; the other 6 cities had 0). Easy one-afternoon fix for municipal IT.`;
   }
 
   function renderBaskets() {
@@ -266,7 +234,7 @@
 
     const el = document.getElementById("baskets-list");
     if (!list.length) {
-      el.innerHTML = `<p class="section-lead">${lang === "pt" ? "Nenhum item encontrado." : "No matching items."}</p>`;
+      el.innerHTML = `<p style="padding:16px;margin:0;color:var(--muted)">${lang === "pt" ? "Nenhum item encontrado." : "No matching items."}</p>`;
       return;
     }
 
@@ -280,15 +248,17 @@
         const bids = D.bids_by_basket[b.basket_id] || [];
         const maxCityPrice = Math.max(...Object.values(b.city_prices));
         const minCityPrice = Math.min(...Object.values(b.city_prices));
+        const minC = CITY_SHORT[b.min_bid_city] || b.min_bid_city;
+        const maxC = CITY_SHORT[b.max_bid_city] || b.max_bid_city;
 
         const cityBars = Object.entries(b.city_prices)
           .map(([cc, price]) => {
             const pct = Math.max(8, Math.round((price / maxCityPrice) * 100));
             const cls = price === minCityPrice ? "best" : price === maxCityPrice && b.max_to_min_ratio >= 1.4 ? "high" : "";
-            const cname = D.city_scorecard.find((x) => x.city_code === cc)?.city_name || cc;
+            const cname = CITY_SHORT[cc] || cc;
             return `
               <div class="bar-row">
-                <div><strong>${esc(cc)}</strong> · ${esc(cname)}</div>
+                <div><strong>${esc(cname)}</strong></div>
                 <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
                 <div class="num"><strong>${fmtPrice(price)}</strong></div>
               </div>`;
@@ -298,50 +268,38 @@
         const bidRows = bids
           .map((r) => {
             const cotaTag = r.cota_res
-              ? `<span class="tag-cota">${lang === "pt" ? "Cota Res." : "ME/EPP"}</span>`
+              ? `<span class="tag-cota">${lang === "pt" ? "Cota ME/EPP" : "Small-biz"}</span>`
               : "";
             return `
-          <tr>
-            <td class="nowrap"><strong>${esc(r.city)}</strong>${cotaTag}</td>
-            <td class="nowrap">${esc(r.date || "—")}</td>
-            <td class="num">${fmtInt(r.qty)}</td>
-            <td class="num">${r.est_price !== "" ? fmtPrice(r.est_price) : "—"}</td>
-            <td class="num"><strong>${fmtPrice(r.unit_price)}</strong></td>
-            <td class="num">${r.disc_pct !== "" ? fmtDec(r.disc_pct, 1) + "%" : "—"}</td>
-            <td class="num">${fmtCompactBRL(r.total_brl)}</td>
-            <td class="supplier-cell" title="${esc(r.supplier)}">${esc(r.supplier || "—")}</td>
-            <td><a class="receipt-link" href="${esc(r.url)}" target="_blank" rel="noopener">PNCP ${r.year}/${r.seq} ↗</a></td>
-          </tr>`;
+              <tr>
+                <td class="nowrap"><strong>${esc(CITY_SHORT[r.city] || r.city)}</strong>${cotaTag}</td>
+                <td class="nowrap">${esc(r.date || "—")}</td>
+                <td class="num">${fmtInt(r.qty)}</td>
+                <td class="num"><strong>${fmtPrice(r.unit_price)}</strong></td>
+                <td class="num">${fmtCompactBRL(r.total_brl)}</td>
+                <td class="supplier-cell" title="${esc(r.supplier)}">${esc(r.supplier || "—")}</td>
+                <td><a class="receipt-link" href="${esc(r.url)}" target="_blank" rel="noopener">${lang === "pt" ? "Recibo" : "Receipt"} ↗</a></td>
+              </tr>`;
           })
           .join("");
 
-        const spanNote = b.date_span_days > 365
-          ? (lang === "pt" ? ` · Janela: ${b.date_span_days} dias (>12m)` : ` · Span: ${b.date_span_days} days (>12m)`)
-          : "";
-
         return `
         <div class="basket-row ${isOpen ? "open" : ""}" data-id="${esc(b.basket_id)}">
-          <div class="basket-summary" role="button" tabindex="0">
+          <div class="basket-summary" role="button" tabindex="0" aria-expanded="${isOpen}">
             <div>
               <div class="basket-name">${esc(label)}</div>
-              <div class="basket-meta">${b.cities_count} ${lang === "pt" ? "cidades" : "cities"} (${esc(b.cities_list)}) · ${b.bids_count} ${lang === "pt" ? "lances" : "bids"} · ${esc(unit)}</div>
+              <div class="basket-meta">${b.cities_count} ${lang === "pt" ? "cidades" : "cities"} · ${esc(minC)} ${fmtPrice(b.min_unit_price_brl)} → ${esc(maxC)} ${fmtPrice(b.max_unit_price_brl)}</div>
             </div>
-            <div class="basket-range-col">
+            <div class="spread-col">
               <span class="spread-pill ${spreadCls}">${fmtDec(b.max_to_min_ratio, 2)}×</span>
-              <div class="basket-meta">${fmtPrice(b.min_unit_price_brl)} → ${fmtPrice(b.max_unit_price_brl)}</div>
             </div>
-            <div class="basket-spend-col">
-              <div class="gap-val">${fmtCompactBRL(b.total_contracted_brl)}</div>
-              <div class="gap-sub">${lang === "pt" ? "homologado" : "contracted"}</div>
-            </div>
-            <div>
+            <div class="gap-col">
               <div class="gap-val">${fmtCompactBRL(b.gap_vs_median_brl)}</div>
-              <div class="gap-sub">${lang === "pt" ? "acima da mediana" : "above median"} · ${lang === "pt" ? "teto" : "max"} ${fmtCompactBRL(b.gap_vs_best_brl)}</div>
+              <div class="gap-sub">${lang === "pt" ? "acima da média" : "above median"}</div>
             </div>
             <div class="chev">▸</div>
           </div>
           <div class="basket-detail">
-            <p class="caveat-line"><strong>${lang === "pt" ? "Critério de equivalência:" : "Equivalence rule:"}</strong> ${esc(caveat)} ${lang === "pt" ? "Mediana regional:" : "Regional median:"} <strong>${fmtPrice(b.regional_median_brl)}</strong>${spanNote}. <em>${lang === "pt" ? "Barras = média ponderada por cidade; tabela = lances individuais." : "Bars = quantity-weighted city average; table = individual winning bids."}</em></p>
             <div class="bar-chart">${cityBars}</div>
             <div class="table-wrap">
               <table>
@@ -349,18 +307,17 @@
                   <tr>
                     <th>${lang === "pt" ? "Cidade" : "City"}</th>
                     <th>${lang === "pt" ? "Data" : "Date"}</th>
-                    <th class="num">${lang === "pt" ? "Qtd. norm." : "Norm. qty"}</th>
-                    <th class="num">${lang === "pt" ? "Estimado" : "Estimated"}</th>
-                    <th class="num">${lang === "pt" ? "Homologado" : "Winning"}</th>
-                    <th class="num">${lang === "pt" ? "Desconto" : "Discount"}</th>
+                    <th class="num">${lang === "pt" ? "Qtd." : "Qty"}</th>
+                    <th class="num">${lang === "pt" ? "Preço unit." : "Unit price"}</th>
                     <th class="num">${lang === "pt" ? "Total" : "Total"}</th>
                     <th>${lang === "pt" ? "Fornecedor" : "Supplier"}</th>
-                    <th>${lang === "pt" ? "Recibo oficial" : "Official receipt"}</th>
+                    <th>${lang === "pt" ? "Portal oficial" : "Official link"}</th>
                   </tr>
                 </thead>
                 <tbody>${bidRows}</tbody>
               </table>
             </div>
+            <p class="caveat-line"><strong>${lang === "pt" ? "Regra:" : "Rule:"}</strong> ${esc(caveat)} · ${lang === "pt" ? "Unidade:" : "Unit:"} ${esc(unit)} · ${lang === "pt" ? "Mediana:" : "Median:"} <strong>${fmtPrice(b.regional_median_brl)}</strong>.</p>
           </div>
         </div>`;
       })
@@ -372,7 +329,9 @@
         const id = row.dataset.id;
         if (openBaskets.has(id)) openBaskets.delete(id);
         else openBaskets.add(id);
-        row.classList.toggle("open");
+        const nowOpen = openBaskets.has(id);
+        row.classList.toggle("open", nowOpen);
+        hdr.setAttribute("aria-expanded", String(nowOpen));
       };
       hdr.addEventListener("click", toggle);
       hdr.addEventListener("keydown", (e) => {
@@ -384,13 +343,13 @@
     });
   }
 
-  function renderCities() {
+  function renderTechnical() {
     document.getElementById("city-tbody").innerHTML = D.city_scorecard
       .map((c) => {
         const idxCls = c.price_index_vs_median < 0.99 ? "pill-good" : c.price_index_vs_median > 1.05 ? "pill-bad" : "";
         return `
         <tr>
-          <td><strong>${esc(c.city_code)}</strong> · ${esc(c.city_name)}</td>
+          <td><strong>${esc(c.city_name)}</strong></td>
           <td class="num">${c.baskets_present} (${c.med_baskets_present}/${c.sup_baskets_present})</td>
           <td class="num pill-good">${c.baskets_cheapest}</td>
           <td class="num">${c.baskets_highest}</td>
@@ -417,7 +376,7 @@
             : "0";
         return `
         <tr>
-          <td><strong>${esc(r.city_code)}</strong> · ${esc(r.city_name)}</td>
+          <td><strong>${esc(r.city_name)}</strong></td>
           <td class="num">${fmtInt(r.population_2022)}</td>
           <td class="num">${fmtCompactBRL(r.empenhado_liquido_brl)}</td>
           <td class="num">${fmtCompactBRL(r.liquidado_brl)}</td>
@@ -427,16 +386,14 @@
         </tr>`;
       })
       .join("");
-  }
 
-  function renderTraps() {
     document.getElementById("traps-grid").innerHTML = D.traps_excluded
       .map(
         (tr) => `
       <div class="trap-card">
-        <h3>${esc(lang === "pt" ? tr.title_pt : tr.title_en)}</h3>
-        <p class="trap-naive"><strong>${lang === "pt" ? "Erro ingênuo:" : "Naïve error:"}</strong> ${esc(lang === "pt" ? tr.naive_claim_pt : tr.naive_claim_en)}</p>
-        <p class="trap-truth"><strong>${lang === "pt" ? "Fato verificado:" : "Verified fact:"}</strong> ${esc(lang === "pt" ? tr.verified_truth_pt : tr.verified_truth_en)}</p>
+        <h4>${esc(lang === "pt" ? tr.title_pt : tr.title_en)}</h4>
+        <p><strong>${lang === "pt" ? "Erro ingênuo:" : "Naïve error:"}</strong> ${esc(lang === "pt" ? tr.naive_claim_pt : tr.naive_claim_en)}</p>
+        <p><strong>${lang === "pt" ? "Fato verificado:" : "Verified fact:"}</strong> ${esc(lang === "pt" ? tr.verified_truth_pt : tr.verified_truth_en)}</p>
       </div>`
       )
       .join("");
@@ -453,11 +410,9 @@
       if (dict[k]) el.innerHTML = dict[k];
     });
     document.getElementById("search-input").placeholder = dict.search_ph;
-    renderKPIs();
-    renderActions();
+    renderSummary();
     renderBaskets();
-    renderCities();
-    renderTraps();
+    renderTechnical();
   }
 
   document.getElementById("lang-pt").addEventListener("click", () => applyLang("pt"));
