@@ -46,7 +46,7 @@ def capture_screenshots() -> None:
     try:
         shots = [
             ("desktop_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt", "1440,2400"),
-            ("desktop_pt_full.png", f"http://127.0.0.1:{port}/web/?lang=pt&collapse=1", "1440,5600"),
+            ("desktop_pt_full.png", f"http://127.0.0.1:{port}/web/?lang=pt&collapse=1", "1440,6800"),
             ("mobile_pt.png", f"http://127.0.0.1:{port}/web/?lang=pt&collapse=1", "390,2400"),
             ("desktop_en.png", f"http://127.0.0.1:{port}/web/?lang=en", "1440,2400"),
         ]

@@ -196,3 +196,36 @@ def test_every_basket_has_at_least_three_cities():
     for b in baskets:
         assert int(b["cities_count"]) >= 3, f"Basket {b['basket_id']} has <3 cities"
         assert float(b["max_to_min_ratio"]) >= 1.0
+
+
+def test_v021_serious_audit_regression_guards():
+    summary = load_summary()
+    bids = load_csv("bids_verified.csv")
+    ps = summary["procurement_structure"]
+
+    # Serious #1: true SRP share (including SBC headers whose objetoCompra declares Ata de Registro de Precos)
+    assert ps["srp_spend_share_pct"] >= 99.0, f"SRP share missed SBC ARPs: {ps['srp_spend_share_pct']}"
+    assert ps["srp_bids_count"] >= 170
+
+    # Serious #2: SBC post-award estimate-overwritten tenders must have blank discount (not fake 0.0%)
+    sbc_ow = [r for r in bids if r["city_code"] == "SBC" and r["year"] == "2026" and r["seq"] in ("64", "70")]
+    assert sbc_ow, "Expected SBC 2026/64 & 70 bids"
+    for r in sbc_ow:
+        assert r["auction_discount_pct"] == "", f"Overwritten SBC estimate leaked into discount: {r}"
+    assert ps["estimate_overwritten_bids_excluded"] >= len(sbc_ow)
+
+    # Serious #3: official PNCP tipoBeneficioNome ME/EPP reserved quotas must be tagged
+    by_key = {(r["city_code"], r["year"], r["seq"], r["numero_item"]): r for r in bids}
+    for key in [
+        ("SCS", "2025", "323", "2"),
+        ("SCS", "2025", "323", "4"),
+        ("SCS", "2025", "323", "6"),
+        ("SCS", "2025", "50", "16"),
+        ("DIA", "2026", "101", "2232056"),
+    ]:
+        assert key in by_key, f"Expected bid missing: {key}"
+        assert by_key[key]["cota_reservada"] == "true", f"Official ME/EPP lot untagged: {key}"
+
+    # Moderate #1: no stale '0-1 duplicat' text in web/app.js
+    app_js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "0–1 duplicat" not in app_js and "0-1 duplicat" not in app_js

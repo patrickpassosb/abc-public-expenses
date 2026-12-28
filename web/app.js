@@ -200,6 +200,9 @@
   function renderActions() {
     const ps = D.procurement_structure;
     const saDup = D.duplicate_audit.find((x) => x.city_code === "SA");
+    const otherDups = D.duplicate_audit
+      .filter((x) => x.city_code !== "SA")
+      .reduce((acc, x) => acc + x.duplicate_tenders, 0);
     const top5NamesPt = D.baskets.slice(0, 5).map((b) => b.label_pt.split(" (")[0]).join(", ");
     const top5NamesEn = D.baskets.slice(0, 5).map((b) => b.label_en.split(" (")[0]).join(", ");
 
@@ -209,34 +212,34 @@
             {
               tag: "Passo 1 · Custo R$ 0",
               title: "Checar a mediana do ABC antes de publicar o edital",
-              body: `Nos pregões auditados, o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.near_zero_discount_bids} lances fecharam com menos de 1% de desconto sobre o teto estimado. Consultar o histórico do PNCP dos 6 vizinhos evita abrir pregão com teto 5× acima do mercado (como Enalapril 20 mg em SA: teto R$ 0,22 vs. R$ 0,035 em SBC).`,
+              body: `Nos ${ps.discount_valid_bids_n} lances com estimativa pré-pregão válida (excluindo ${ps.estimate_overwritten_bids_excluded} itens em que o ERP sobrescreveu a estimativa após a homologação), o desconto mediano foi de ${fmtDec(ps.pregao_median_discount_pct, 1)}%, mas ${ps.above_median_low_disc_bids ?? ps.above_median_low_discount_bids} lances fecharam acima da mediana com menos de 10% de desconto (ex.: Enalapril 20 mg em SA: teto R$ 0,22 → R$ 0,21 vs. R$ 0,035 em SBC).`,
             },
             {
               tag: "Passo 2 · Marketplace Grande ABC",
               title: "Compra conjunta nos 5 itens de maior impacto",
-              body: `Só 5 itens (${top5NamesPt}) concentram ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) de toda a dispersão acima da mediana nas ${D.totals.baskets_count} cestas — e todas as cidades economizam em algum deles.`,
+              body: `Só 5 itens (${top5NamesPt}) concentram ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) de toda a dispersão acima da mediana nas ${D.totals.baskets_count} cestas (${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% do total vem de cotas reservadas ME/EPP da LC 123/2006).`,
             },
             {
               tag: "Passo 3 · Higiene de dados",
               title: "Corrigir duplicidade do conector PNCP em Santo André",
-              body: `Validado por nº oficial de processo e compra: o conector de Santo André publicou ${saDup?.duplicate_tenders ?? 0} editais em duplicidade (${saDup?.duplicate_bids_removed ?? 0} lances / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). As outras 6 cidades têm 0–1 duplicata.`,
+              body: `Validado por nº oficial de processo e compra: o conector de Santo André publicou ${saDup?.duplicate_tenders ?? 0} editais em duplicidade (${saDup?.duplicate_bids_removed ?? 0} lances / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). As outras 6 cidades somam ${otherDups} duplicatas.`,
             },
           ]
         : [
             {
               tag: "Step 1 · R$ 0 cost",
               title: "Check the ABC median before publishing any tender",
-              body: `Across verified competitive auctions, median discount was ${fmtDec(ps.pregao_median_discount_pct, 1)}%, yet ${ps.near_zero_discount_bids} bids closed within 1% of the estimated cap. Checking neighbors' recent PNCP winning prices prevents opening auctions at 5× market (e.g., Enalapril 20 mg in SA: R$ 0.22 cap vs. R$ 0.035 in SBC).`,
+              body: `Across ${ps.discount_valid_bids_n} bids with clean pre-auction estimates (excluding ${ps.estimate_overwritten_bids_excluded} items whose ERP overwrote the estimate post-award), median auction discount was ${fmtDec(ps.pregao_median_discount_pct, 1)}%, yet ${ps.above_median_low_discount_bids} bids closed above the regional median with <10% discount (e.g., SA Enalapril 20 mg: R$ 0.22 cap → R$ 0.21 vs. R$ 0.035 in SBC).`,
             },
             {
               tag: "Step 2 · Marketplace Grande ABC",
               title: "Pool regional purchasing on the top 5 items",
-              body: `Just 5 items (${top5NamesEn}) account for ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) of all above-median dispersion across all ${D.totals.baskets_count} baskets — and every city wins on some items.`,
+              body: `Just 5 items (${top5NamesEn}) account for ${fmtCompactBRL(ps.top5_gap_vs_median_brl)} (${fmtDec(ps.top5_gap_share_pct, 1)}%) of all above-median dispersion across ${D.totals.baskets_count} baskets (${fmtDec(ps.cota_reservada_gap_share_pct, 1)}% of the total reflects statutory LC 123/2006 ME/EPP reserved quotas).`,
             },
             {
               tag: "Step 3 · Data hygiene",
               title: "Fix Santo André's duplicate PNCP upload connector",
-              body: `Verified via official processo & numeroCompra headers: Santo André's ERP double-posted ${saDup?.duplicate_tenders ?? 0} tenders (${saDup?.duplicate_bids_removed ?? 0} winning bids / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). The other 6 cities have 0–1 duplicates.`,
+              body: `Verified via official processo & numeroCompra headers: Santo André's ERP double-posted ${saDup?.duplicate_tenders ?? 0} tenders (${saDup?.duplicate_bids_removed ?? 0} winning bids / ${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)}). The other 6 cities have ${otherDups} duplicates combined.`,
             },
           ];
 

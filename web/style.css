@@ -380,7 +380,7 @@ th {
 .nowrap { white-space: nowrap; }
 
 .supplier-cell {
-  max-width: 220px;
+  max-width: 180px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

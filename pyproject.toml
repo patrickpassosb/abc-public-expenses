@@ -1,6 +1,6 @@
 [project]
 name = "abc-public-expenses"
-version = "0.1.0"
+version = "0.2.1"
 description = "Reproducible, zero-LAI public procurement and municipal spending price-dispersion audit for the 7 Grande ABC municipalities (São Paulo, Brazil)."
 readme = "README.md"
 license = { text = "Apache-2.0" }

@@ -110,6 +110,7 @@ def init_db(db_path: Path = DB_PATH) -> sqlite3.Connection:
             orcamento_sigiloso INTEGER NOT NULL DEFAULT 0,
             catalogo_codigo TEXT,
             ncm_nbs_codigo TEXT,
+            tipo_beneficio_nome TEXT,
             PRIMARY KEY (cnpj, year, seq, numero_item)
         );
 
@@ -291,8 +292,9 @@ def ingest_pncp_items(conn: sqlite3.Connection, years: tuple[int, ...] = YEARS, 
                                                 unidade_medida, quantidade, valor_unit_estimado,
                                                 valor_total_estimado, situacao_nome, criterio_julgamento,
                                                 data_inclusao, data_atualizacao, tem_resultado,
-                                                orcamento_sigiloso, catalogo_codigo, ncm_nbs_codigo
-                                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                orcamento_sigiloso, catalogo_codigo, ncm_nbs_codigo,
+                                                tipo_beneficio_nome
+                                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                             """,
                                             (
                                                 city_code,
@@ -315,6 +317,7 @@ def ingest_pncp_items(conn: sqlite3.Connection, years: tuple[int, ...] = YEARS, 
                                                 1 if it.get("orcamentoSigiloso") else 0,
                                                 str(it.get("catalogoCodigoItem")) if it.get("catalogoCodigoItem") is not None else None,
                                                 it.get("ncmNbsCodigo"),
+                                                it.get("tipoBeneficioNome"),
                                             ),
                                         )
                                         items_added += 1

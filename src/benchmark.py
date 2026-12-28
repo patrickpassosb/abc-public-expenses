@@ -60,6 +60,7 @@ PREPOSITIONS = {"DE", "DA", "DO", "DOS", "DAS"}
 
 DRUG_ALIASES = {
     "LOSARTAN": "LOSARTANA",
+    "DIAZEPAN": "DIAZEPAM",
     "AMITRIPILINA": "AMITRIPTILINA",
     "PROPILTIOURACIL": "PROPILTIOURACILA",
     "MALEATO ENALAPRIL": "ENALAPRIL",
@@ -140,6 +141,8 @@ class RawBid:
     valor_unit_homologado: float
     valor_total_homologado: float
     data_resultado: str
+    data_atualizacao: str
+    tipo_beneficio_nome: str
     fornecedor_ni: str
     fornecedor_nome: str
     numero_controle_pncp: str
@@ -151,6 +154,16 @@ class RawBid:
     srp: bool | None
     unidade_orgao_nome: str
     objeto_compra: str
+
+    @property
+    def is_srp(self) -> bool:
+        """True if PNCP boolean srp==True OR official objetoCompra states Registro de Preços
+        (catches SBC's ERP connector quirk where srp is sent as False on Ata de Registro de Preços).
+        """
+        if self.srp:
+            return True
+        obj = norm_text(self.objeto_compra)
+        return "REGISTRO DE PRECO" in obj or "REGISTRO DE PRECOS" in obj
 
     @property
     def sanitized_unit_estimado(self) -> tuple[float | None, str]:
@@ -188,6 +201,9 @@ class RawBid:
 
     @property
     def is_cota_reservada(self) -> bool:
+        tb = norm_text(self.tipo_beneficio_nome)
+        if "COTA RESERVADA" in tb or "EXCLUSIVA PARA ME/EPP" in tb:
+            return True
         txt = norm_text(self.descricao + " " + self.info_complementar)
         return ("RESERVAD" in txt) or ("ME/EPP" in txt) or ("ME / EPP" in txt)
 
@@ -200,7 +216,9 @@ def load_raw_bids(conn: sqlite3.Connection) -> list[RawBid]:
                COALESCE(i.unidade_medida, ''), COALESCE(i.quantidade, 0),
                i.valor_unit_estimado, i.valor_total_estimado,
                r.quantidade_homologada, r.valor_unit_homologado, r.valor_total_homologado,
-               COALESCE(r.data_resultado, ''), COALESCE(r.fornecedor_ni, ''),
+               COALESCE(r.data_resultado, ''), COALESCE(i.data_atualizacao, ''),
+               COALESCE(i.tipo_beneficio_nome, ''),
+               COALESCE(r.fornecedor_ni, ''),
                COALESCE(r.fornecedor_nome, ''), COALESCE(r.numero_controle_pncp, ''),
                CASE WHEN h.http_status = 200 THEN 1 ELSE 0 END,
                COALESCE(h.numero_compra, ''), COALESCE(h.processo, ''),
@@ -240,19 +258,48 @@ def load_raw_bids(conn: sqlite3.Connection) -> list[RawBid]:
                 valor_unit_homologado=float(row[13]),
                 valor_total_homologado=float(row[14]),
                 data_resultado=row[15],
-                fornecedor_ni=row[16],
-                fornecedor_nome=row[17],
-                numero_controle_pncp=row[18],
-                has_header=bool(row[19]),
-                numero_compra=row[20],
-                processo=row[21],
-                modalidade_nome=row[22],
-                srp=bool(row[23]) if row[23] is not None else None,
-                unidade_orgao_nome=row[24],
-                objeto_compra=row[25],
+                data_atualizacao=row[16],
+                tipo_beneficio_nome=row[17],
+                fornecedor_ni=row[18],
+                fornecedor_nome=row[19],
+                numero_controle_pncp=row[20],
+                has_header=bool(row[21]),
+                numero_compra=row[22],
+                processo=row[23],
+                modalidade_nome=row[24],
+                srp=bool(row[25]) if row[25] is not None else None,
+                unidade_orgao_nome=row[26],
+                objeto_compra=row[27],
             )
         )
     return out
+
+
+def detect_estimate_overwritten_tenders(bids: list[RawBid]) -> set[tuple[str, int, int]]:
+    """Detect tenders where the municipal ERP overwrote valorUnitarioEstimado with the
+    homologated winning bid price on award day (e.g., SBC 2026/64 & 2026/70).
+
+    Rule: tender has >=5 winning bids and >=50% have |est - win|/win < 0.005 with
+    item data_atualizacao matching data_resultado (or >=70% exact est==win).
+    """
+    by_t: dict[tuple[str, int, int], list[RawBid]] = defaultdict(list)
+    for b in bids:
+        by_t[(b.cnpj, b.year, b.seq)].append(b)
+    flagged: set[tuple[str, int, int]] = set()
+    for tkey, blist in by_t.items():
+        if len(blist) < 5:
+            continue
+        exact_cnt = 0
+        same_day_exact = 0
+        for b in blist:
+            est, _ = b.sanitized_unit_estimado
+            if est is not None and est > 0 and abs(est - b.valor_unit_homologado) / b.valor_unit_homologado < 0.005:
+                exact_cnt += 1
+                if b.data_atualizacao[:10] and b.data_resultado[:10] and b.data_atualizacao[:10] == b.data_resultado[:10]:
+                    same_day_exact += 1
+        if (exact_cnt / len(blist) >= 0.50 and same_day_exact >= 3) or (exact_cnt / len(blist) >= 0.70):
+            flagged.add(tkey)
+    return flagged
 
 
 def deduplicate_by_official_header(
@@ -641,8 +688,8 @@ def extract_tier_b_supplies(bids: list[RawBid]) -> list[dict[str, Any]]:
         "A4 75g White Copy Paper (500-sheet ream)",
         "1 resma (500 folhas)",
         "1 ream (500 sheets)",
-        "Apenas pregões competitivos de branco 75 g/m² com '500 folhas' explícitas (exclui 100 fls, 90g, reciclado e RGS 2026/9 #113 sem qtde).",
-        "Competitive auctions for white 75 g/m² with explicit 500-sheet count (excludes 100-sheet packs, 90g, recycled, and RGS 2026/9 #113 lacking sheet count).",
+        "Apenas pregões competitivos de branco 75 g/m² com '500 folhas' explícitas (exclui 100 fls, 90g, reciclado e RGS 2026/9 #113 sem qtde). Nota: DIA 2026/97 #2230267 é lote avulso de 400 resmas (não-SRP) comparado com atas de 40k–177k resmas.",
+        "Competitive auctions for white 75 g/m² with explicit 500-sheet count (excludes 100-sheet packs, 90g, recycled, and RGS 2026/9 #113 lacking sheet count). Note: DIA 2026/97 #2230267 is a 400-ream non-SRP spot order alongside 40k–177k ream bulk contracts.",
         papel,
     )
 
@@ -831,8 +878,8 @@ def build_traps_report(dup_audit: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "title_en": "Different material, court orders, & bad estimates (paper cups, -AJ- drugs, SA 2025/373 estimate bug)",
             "naive_claim_pt": "Diadema pagou 9× em copos 200 mL e 5× em Omeprazol; Santo André teve '96,6% de desconto' em água sanitária.",
             "naive_claim_en": "Diadema paid 9× for 200 mL cups & 5× for Omeprazol; Santo André got a '96.6% discount' on bleach.",
-            "verified_truth_pt": "Diadema comprou copos de PAPEL e lotes judiciais (-AJ-) de 1.000 cápsulas de Omeprazol Magnésio. Em SA 2025/373, o campo valorUnitarioEstimado veio 27× inflado frente a valorTotal/qtd (desconto real: 4,4%–5,8%).",
-            "verified_truth_en": "Diadema bought PAPER cups and tiny 1,000-pill judicial (-AJ-) Omeprazol Magnésio lots. In SA 2025/373, valorUnitarioEstimado was 27× higher than valorTotal/qty (true discount: 4.4%–5.8%).",
+            "verified_truth_pt": "Diadema comprou copos de PAPEL e lotes judiciais (-AJ-) de 1.000 cápsulas de Omeprazol Magnésio. Em SA 2025/373, o campo valorUnitarioEstimado veio 27× inflado frente a valorTotal/qtd (desconto real: 4,5%–5,9%).",
+            "verified_truth_en": "Diadema bought PAPER cups and tiny 1,000-pill judicial (-AJ-) Omeprazol Magnésio lots. In SA 2025/373, valorUnitarioEstimado was 27× higher than valorTotal/qty (true discount: 4.5%–5.9%).",
             "action_taken": "Excluded non-comparable items; cross-checked estimates against valorTotal/qty.",
         },
         {
@@ -925,6 +972,7 @@ def run_benchmark(
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     raw_bids = load_raw_bids(conn)
     clean_bids, dup_audit, dup_pairs = deduplicate_by_official_header(raw_bids)
+    overwritten_est_tenders = detect_estimate_overwritten_tenders(clean_bids)
     tcesp_rows = load_tcesp_summary(conn)
 
     ingest_stats = {
@@ -972,8 +1020,10 @@ def run_benchmark(
     srp_bids = 0
     srp_spend = 0.0
     all_discounts: list[float] = []
-    near_zero_disc_bids = 0
+    above_median_low_disc_bids = 0
+    overwritten_est_bids = 0
     cota_reservada_bids = 0
+    cota_reservada_gap_med = 0.0
     baskets_over_12m = 0
 
     for bsk in all_baskets_raw:
@@ -1019,18 +1069,28 @@ def run_benchmark(
             gap_vs_median += g_med
             gap_vs_best += g_min
 
-            if b.srp:
+            if b.is_srp:
                 srp_bids += 1
                 srp_spend += b.valor_total_homologado
             if b.is_cota_reservada:
                 cota_reservada_bids += 1
+                cota_reservada_gap_med += g_med
 
+            est_overwritten = (b.cnpj, b.year, b.seq) in overwritten_est_tenders
             disc_pct = None
-            if ep is not None and ep > 0:
-                disc_pct = round((1.0 - up / ep) * 100.0, 2)
-                all_discounts.append(disc_pct)
-                if abs(disc_pct) < 1.0:
-                    near_zero_disc_bids += 1
+            note_final = e["note"]
+            if est_overwritten:
+                overwritten_est_bids += 1
+                ep_out = ""
+                ow_note = "ERP overwrote valorUnitarioEstimado with winning bid at homologation; discount omitted"
+                note_final = f"{note_final}; {ow_note}" if note_final else ow_note
+            else:
+                ep_out = round(ep, 4) if ep is not None else ""
+                if ep is not None and ep > 0:
+                    disc_pct = round((1.0 - up / ep) * 100.0, 2)
+                    all_discounts.append(disc_pct)
+                    if up > regional_median * 1.001 and disc_pct < 10.0:
+                        above_median_low_disc_bids += 1
 
             verified_bid_rows.append(
                 {
@@ -1044,7 +1104,8 @@ def run_benchmark(
                     "seq": b.seq,
                     "numero_item": b.numero_item,
                     "modalidade": b.modalidade_nome,
-                    "srp": "true" if b.srp else "false",
+                    "srp": "true" if b.is_srp else "false",
+                    "tipo_beneficio": b.tipo_beneficio_nome,
                     "cota_reservada": "true" if b.is_cota_reservada else "false",
                     "data_resultado": b.data_resultado,
                     "raw_unit": b.unidade_medida,
@@ -1053,7 +1114,7 @@ def run_benchmark(
                     "conversion_factor": e["conversion_factor"],
                     "norm_qty": round(nq, 2),
                     "norm_unit_price_brl": round(up, 4),
-                    "norm_est_price_brl": round(ep, 4) if ep is not None else "",
+                    "norm_est_price_brl": ep_out,
                     "auction_discount_pct": disc_pct if disc_pct is not None else "",
                     "contracted_total_brl": round(b.valor_total_homologado, 2),
                     "regional_median_brl": round(regional_median, 4),
@@ -1065,7 +1126,7 @@ def run_benchmark(
                     "supplier_name": b.fornecedor_nome,
                     "pncp_url": pncp_url(b.cnpj, b.year, b.seq),
                     "descricao": b.descricao.replace("\r", " ").replace("\n", " ").strip()[:240],
-                    "note": e["note"],
+                    "note": note_final,
                 }
             )
 
@@ -1157,8 +1218,12 @@ def run_benchmark(
         "srp_bids_pct": round(srp_bids / len(verified_bid_rows) * 100.0, 1) if verified_bid_rows else 0.0,
         "srp_spend_share_pct": round(srp_spend / total_contracted * 100.0, 1) if total_contracted else 0.0,
         "pregao_median_discount_pct": round(statistics.median(all_discounts), 1) if all_discounts else None,
-        "near_zero_discount_bids": near_zero_disc_bids,
+        "discount_valid_bids_n": len(all_discounts),
+        "estimate_overwritten_bids_excluded": overwritten_est_bids,
+        "above_median_low_discount_bids": above_median_low_disc_bids,
         "cota_reservada_bids": cota_reservada_bids,
+        "cota_reservada_gap_vs_median_brl": round(cota_reservada_gap_med, 2),
+        "cota_reservada_gap_share_pct": round(cota_reservada_gap_med / total_gap_med * 100.0, 1) if total_gap_med else 0.0,
         "baskets_spanning_over_12m": baskets_over_12m,
         "top5_gap_vs_median_brl": top5_gap_med,
         "top5_gap_share_pct": round(top5_gap_med / total_gap_med * 100.0, 1) if total_gap_med else 0.0,
@@ -1199,7 +1264,7 @@ def run_benchmark(
 
     summary = {
         "project": "abc-public-expenses",
-        "version": "0.2.0",
+        "version": "0.2.1",
         "scope": "7 Grande ABC municipalities (Santo André, São Bernardo do Campo, São Caetano do Sul, Diadema, Mauá, Ribeirão Pires, Rio Grande da Serra), 2025–2026 PNCP & TCESP open APIs",
         "epistemic_note": "PNCP totals represent contracted / registered price-registry ceilings (Valor Homologado; exact SRP share reported in procurement_structure), not guaranteed cash outflow. TCESP Empenhado Líquido / Liquidado / Pago represent actual municipal fiscal execution. Price gaps measure neutral lot-level dispersion across competitive auctions without alleging fraud.",
         "ingest_stats": ingest_stats,
@@ -1256,7 +1321,7 @@ def run_benchmark(
 
 if __name__ == "__main__":
     s = run_benchmark()
-    print("=== BENCHMARK TOTALS (v0.2.0) ===")
+    print("=== BENCHMARK TOTALS (v0.2.1) ===")
     print(json.dumps(s["totals"], indent=2, ensure_ascii=False))
     print("\n=== PROCUREMENT STRUCTURE ===")
     print(json.dumps(s["procurement_structure"], indent=2, ensure_ascii=False))
