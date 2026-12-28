@@ -32,6 +32,18 @@
 
     <div class="it-strip" id="it-strip"></div>
 
+    <section class="city-roi" id="city-roi-section">
+      <div class="roi-head">
+        <div>
+          <h2 data-i18n="roi_title"></h2>
+          <p class="sec-sub" data-i18n="roi_lead"></p>
+        </div>
+        <div class="roi-legend" id="roi-legend"></div>
+      </div>
+      <div class="roi-list" id="roi-list"></div>
+      <p class="roi-foot" data-i18n="roi_foot"></p>
+    </section>
+
     <section class="explorer" id="baskets-section">
       <div class="exp-head">
         <div>
@@ -39,6 +51,7 @@
           <p class="sec-sub" data-i18n="baskets_lead"></p>
         </div>
         <div class="filter-bar">
+          <button id="clear-city-btn" class="city-active-pill" type="button" hidden></button>
           <button class="filter-btn active" data-filter="all" data-i18n="f_all" type="button"></button>
           <button class="filter-btn" data-filter="A_medicine" data-i18n="f_med" type="button"></button>
           <button class="filter-btn" data-filter="B_supply" data-i18n="f_sup" type="button"></button>

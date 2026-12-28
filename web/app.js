@@ -5,6 +5,7 @@
   const params = new URLSearchParams(window.location.search);
   let lang = params.get("lang") === "en" ? "en" : "pt";
   let activeFilter = "all";
+  let activeCity = "";
   let searchQuery = "";
   const openBaskets = new Set();
 
@@ -70,6 +71,9 @@
           brand: "Grande ABC · Compras Públicas",
           hero_title: `As 7 cidades do ABC pagam até ${fmtDec(t.max_verified_ratio, 0)}× diferente pelo mesmo remédio — e podem economizar milhões gastando R$ 0.`,
           hero_sub: `Comparamos recibos oficiais já publicados pelas 7 prefeituras (2025–2026). Sem acusar fraude: toda cidade compra bem em uns itens e paga caro em outros.`,
+          roi_title: "Quanto cada cidade economiza",
+          roi_lead: "Se cada prefeitura igualasse a média da região — ou o menor preço já conseguido por uma cidade vizinha (nos 37 itens idênticos). Clique em uma cidade para ver os itens dela.",
+          roi_foot: "* Diadema (6 itens) e São Caetano (3 itens) compram a maior parte dos remédios via entidades separadas (ex.: Fundação do ABC), então os valores acima refletem apenas insumos.",
           baskets_title: `Compare os ${t.baskets_count} itens idênticos`,
           baskets_lead: `Clique em qualquer linha para ver cada cidade, fornecedor e abrir o recibo oficial no portal do governo.`,
           f_all: `Todos (${t.baskets_count})`,
@@ -104,6 +108,9 @@
           brand: "Grande ABC · Public Expenses",
           hero_title: `Neighboring ABC cities pay up to ${fmtDec(t.max_verified_ratio, 0)}× different prices for the exact same medicine — and can save millions at R$ 0 cost.`,
           hero_sub: `Built from official signed purchase receipts already published by all 7 city halls (2025–2026). No fraud accusations: every city gets bargains on some items and overpays on others.`,
+          roi_title: "How much each city saves",
+          roi_lead: "If each city matched the regional middle price — or the cheapest price already won next door (across the 37 identical items). Click any city to filter to its items.",
+          roi_foot: "* Diadema (6 items) and São Caetano (3 items) buy most bulk medicines via separate entities (e.g., Fundação do ABC), so their figures above reflect supplies only.",
           baskets_title: `Compare all ${t.baskets_count} identical items`,
           baskets_lead: `Click any row to see each city's price, winning supplier, and open the official government receipt.`,
           f_all: `All (${t.baskets_count})`,
@@ -223,14 +230,86 @@
         : `<strong>Bonus IT fix (Santo André):</strong> the city's software accidentally uploaded <strong>${saDup?.duplicate_tenders ?? 0} contracts twice</strong> to the federal portal (${fmtCompactBRL(saDup?.duplicated_value_brl ?? 0)} double-counted; the other 6 cities had 0). Easy one-afternoon fix for municipal IT.`;
   }
 
+  function renderCityROI() {
+    const sorted = [...D.city_scorecard].sort((a, b) => b.gap_vs_best_brl - a.gap_vs_best_brl);
+    const maxBest = Math.max(...sorted.map((c) => c.gap_vs_best_brl), 1);
+
+    document.getElementById("roi-legend").innerHTML =
+      lang === "pt"
+        ? `<span class="roi-lg"><span class="roi-sw med"></span>Pagando a média do ABC</span><span class="roi-lg"><span class="roi-sw best"></span>Pagando o menor preço vizinho</span>`
+        : `<span class="roi-lg"><span class="roi-sw med"></span>At regional middle price</span><span class="roi-lg"><span class="roi-sw best"></span>At cheapest neighbor price</span>`;
+
+    document.getElementById("roi-list").innerHTML = sorted
+      .map((c) => {
+        const pctBest = Math.max(4, Math.round((c.gap_vs_best_brl / maxBest) * 100));
+        const pctMed = Math.max(2, Math.round((c.gap_vs_median_brl / maxBest) * 100));
+        const savePctBest = c.contracted_brl > 0 ? (c.gap_vs_best_brl / c.contracted_brl) * 100 : 0;
+        const supOnly = c.med_baskets_present === 0;
+        const itemTag =
+          lang === "pt"
+            ? (supOnly ? `${c.baskets_present} insumos*` : `${c.baskets_present} itens · menor preço em ${c.baskets_cheapest}`)
+            : (supOnly ? `${c.baskets_present} supplies*` : `${c.baskets_present} items · cheapest on ${c.baskets_cheapest}`);
+        const isAct = activeCity === c.city_code;
+        return `
+          <button class="roi-row ${isAct ? "active" : ""}" type="button" data-city="${esc(c.city_code)}" aria-pressed="${isAct}">
+            <div>
+              <div class="roi-city-name">${esc(c.city_name)}</div>
+              <div class="roi-city-meta">${esc(itemTag)}</div>
+            </div>
+            <div class="roi-track" aria-hidden="true">
+              <div class="roi-bar-best" style="width:${pctBest}%"></div>
+              <div class="roi-bar-med" style="width:${pctMed}%"></div>
+            </div>
+            <div class="roi-nums">
+              <div class="roi-best-val">${lang === "pt" ? "até " : "up to "}${fmtCompactBRL(c.gap_vs_best_brl)} <span style="color:var(--teal-dark);font-weight:700">(${fmtDec(savePctBest, 0)}%)</span></div>
+              <div class="roi-med-val">${fmtCompactBRL(c.gap_vs_median_brl)} ${lang === "pt" ? "na média" : "at median"}</div>
+            </div>
+          </button>`;
+      })
+      .join("");
+
+    document.querySelectorAll(".roi-row").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cc = btn.getAttribute("data-city");
+        activeCity = activeCity === cc ? "" : cc;
+        renderCityROI();
+        renderBaskets();
+        if (activeCity) {
+          document.getElementById("baskets-section").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    });
+  }
+
   function renderBaskets() {
+    const clearBtn = document.getElementById("clear-city-btn");
+    if (clearBtn) {
+      if (activeCity) {
+        clearBtn.hidden = false;
+        const cn = CITY_SHORT[activeCity] || activeCity;
+        clearBtn.textContent = lang === "pt" ? `Cidade: ${cn} ×` : `City: ${cn} ×`;
+      } else {
+        clearBtn.hidden = true;
+      }
+    }
+
     const q = searchQuery.trim().toLowerCase();
-    const list = D.baskets.filter((b) => {
+    const cityGapFor = (b, cc) =>
+      (D.bids_by_basket[b.basket_id] || [])
+        .filter((r) => r.city === cc)
+        .reduce((acc, r) => acc + Number(r.gap_best_brl || 0), 0);
+
+    let list = D.baskets.filter((b) => {
       if (activeFilter !== "all" && b.tier !== activeFilter) return false;
+      if (activeCity && !(b.city_prices && activeCity in b.city_prices)) return false;
       if (!q) return true;
       const hay = `${b.label_pt} ${b.label_en} ${b.cities_list} ${b.category_pt}`.toLowerCase();
       return hay.includes(q);
     });
+
+    if (activeCity) {
+      list = [...list].sort((a, b) => cityGapFor(b, activeCity) - cityGapFor(a, activeCity));
+    }
 
     const el = document.getElementById("baskets-list");
     if (!list.length) {
@@ -283,19 +362,28 @@
           })
           .join("");
 
+        const cityGapBest = activeCity ? cityGapFor(b, activeCity) : null;
+        const headlineGap = activeCity ? fmtCompactBRL(cityGapBest) : fmtCompactBRL(b.gap_vs_median_brl);
+        const headlineSub = activeCity
+          ? (lang === "pt" ? `economia em ${CITY_SHORT[activeCity] || activeCity}` : `saved in ${CITY_SHORT[activeCity] || activeCity}`)
+          : (lang === "pt" ? "acima da média" : "above median");
+        const metaLine = activeCity
+          ? `${CITY_SHORT[activeCity] || activeCity} ${fmtPrice(b.city_prices[activeCity])} · ${lang === "pt" ? "menor vizinho:" : "best neighbor:"} ${esc(minC)} ${fmtPrice(b.min_unit_price_brl)}`
+          : `${b.cities_count} ${lang === "pt" ? "cidades" : "cities"} · ${esc(minC)} ${fmtPrice(b.min_unit_price_brl)} → ${esc(maxC)} ${fmtPrice(b.max_unit_price_brl)}`;
+
         return `
         <div class="basket-row ${isOpen ? "open" : ""}" data-id="${esc(b.basket_id)}">
           <div class="basket-summary" role="button" tabindex="0" aria-expanded="${isOpen}">
             <div>
               <div class="basket-name">${esc(label)}</div>
-              <div class="basket-meta">${b.cities_count} ${lang === "pt" ? "cidades" : "cities"} · ${esc(minC)} ${fmtPrice(b.min_unit_price_brl)} → ${esc(maxC)} ${fmtPrice(b.max_unit_price_brl)}</div>
+              <div class="basket-meta">${metaLine}</div>
             </div>
             <div class="spread-col">
               <span class="spread-pill ${spreadCls}">${fmtDec(b.max_to_min_ratio, 2)}×</span>
             </div>
             <div class="gap-col">
-              <div class="gap-val">${fmtCompactBRL(b.gap_vs_median_brl)}</div>
-              <div class="gap-sub">${lang === "pt" ? "acima da média" : "above median"}</div>
+              <div class="gap-val">${headlineGap}</div>
+              <div class="gap-sub">${headlineSub}</div>
             </div>
             <div class="chev">▸</div>
           </div>
@@ -411,9 +499,16 @@
     });
     document.getElementById("search-input").placeholder = dict.search_ph;
     renderSummary();
+    renderCityROI();
     renderBaskets();
     renderTechnical();
   }
+
+  document.getElementById("clear-city-btn").addEventListener("click", () => {
+    activeCity = "";
+    renderCityROI();
+    renderBaskets();
+  });
 
   document.getElementById("lang-pt").addEventListener("click", () => applyLang("pt"));
   document.getElementById("lang-en").addEventListener("click", () => applyLang("en"));
